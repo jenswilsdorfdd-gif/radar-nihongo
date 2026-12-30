@@ -1,10 +1,10 @@
 // =============================================================================
 // SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1e: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelPlannerApp.jsx
-// Zweck: Mobile-First-Startseite mit interaktiver Routenkarte, Stressfrei-
-//        Fokus-Ansicht (Buchungsnummern & Offline-Cache), KI-Ziel-Entdecker
-//        sowie ausgelagertem Technik-/Verwaltungs-Menü (Drive-Sync, JSON-Import,
-//        Reiselink für Alexander, Mitreisende & Owner-Rollen)
+// Zweck: Mobile-First-Startseite ohne Karten-Ballast mit Schnellfilter-Pills,
+//        Stressfrei-Fokus-Ansicht (Buchungsnummern & Offline-Cache),
+//        KI-Ziel-Entdecker, 1-Klick-Aktualisieren sowie ausgelagertem
+//        Technik-/Verwaltungs-Menü (Drive-Sync, JSON-Import, Alex-Link & Rollen)
 // =============================================================================
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -35,7 +35,6 @@ import {
   deleteTravelRole,
   calculateTripTotals,
   importTravelJsonToTrip,
-  geocodeTripItems,
   saveTripOfflineCache,
   loadTripOfflineCache,
 } from './travelApi';
@@ -160,7 +159,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const isOffline = useOnlineStatus();
 
   // --- MOBILE NAVIGATION & ANSICHT ---
-  const [activeView, setActiveView] = useState('map'); // 'map' | 'stops' | 'tickets'
+  const [activeView, setActiveView] = useState('stops'); // 'stops' | 'tickets'
   const [activeCategory, setActiveCategory] = useState('all');
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -168,7 +167,6 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   // --- KI-ENTDECKER & GEOCODING ---
   const [exploreOpen, setExploreOpen] = useState(false);
   const [exploreContext, setExploreContext] = useState(null);
-  const [geocodingBusy, setGeocodingBusy] = useState(false);
   const [offlineCachedAt, setOfflineCachedAt] = useState(null);
 
   // --- REISEN & AUSWAHL ---
@@ -589,25 +587,6 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
-  // --- KARTEN-GEOCODING ---
-  const handleGeocodeMissing = async () => {
-    if (!selectedTrip?.id) return;
-    setGeocodingBusy(true);
-    try {
-      const res = await geocodeTripItems(selectedTrip.id);
-      await loadTripDetails(selectedTrip.id);
-      showSuccess(
-        res?.updated > 0
-          ? `${res.updated} Orte wurden auf der Karte verortet.`
-          : 'Alle erkennbaren Orte sind bereits auf der Karte gesetzt.'
-      );
-    } catch (err) {
-      showError(err?.message || 'Orte konnten nicht verortet werden.');
-    } finally {
-      setGeocodingBusy(false);
-    }
-  };
-
   const canEditSelectedTrip = useMemo(() => {
     if (!selectedTrip) return false;
     if (selectedTrip.user_id === userId) return true;
@@ -975,8 +954,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   };
 
   const navTabs = [
-    { id: 'map', label: 'Karte', icon: '🗺️' },
-    { id: 'stops', label: 'Ziele', icon: '📍' },
+    { id: 'stops', label: 'Etappen', icon: '📍' },
     { id: 'tickets', label: 'Tickets', icon: '🎫' },
   ];
 
@@ -1167,8 +1145,6 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               setExploreContext({});
               setExploreOpen(true);
             }}
-            onGeocodeMissing={handleGeocodeMissing}
-            geocodingBusy={geocodingBusy}
             isOffline={isOffline}
             offlineCachedAt={offlineCachedAt}
             mode={activeView}
@@ -1193,6 +1169,23 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             <span>{t.label}</span>
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => {
+            if (!selectedTrip) {
+              setSettingsOpen(true);
+              return;
+            }
+            setExploreContext({});
+            setExploreOpen(true);
+          }}
+          className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+            exploreOpen ? 'bg-cyan-600/20 text-cyan-300' : 'text-gray-400'
+          }`}
+        >
+          <span className="text-base leading-none">✨</span>
+          <span>Erkunden</span>
+        </button>
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
@@ -1921,7 +1914,7 @@ function SharedTripGuestView({ shareToken }) {
   const [trip, setTrip] = useState(null);
   const [items, setItems] = useState([]);
   const [offlineCachedAt, setOfflineCachedAt] = useState(null);
-  const [activeView, setActiveView] = useState('map'); // 'map' | 'stops' | 'tickets'
+  const [activeView, setActiveView] = useState('stops'); // 'stops' | 'tickets'
   const [activeCategory, setActiveCategory] = useState('all');
   const [selectedItemId, setSelectedItemId] = useState(null);
 
@@ -1972,8 +1965,7 @@ function SharedTripGuestView({ shareToken }) {
 
   const totals = useMemo(() => calculateTripTotals(items), [items]);
   const navTabs = [
-    { id: 'map', label: 'Karte', icon: '🗺️' },
-    { id: 'stops', label: 'Ziele', icon: '📍' },
+    { id: 'stops', label: 'Etappen', icon: '📍' },
     { id: 'tickets', label: 'Tickets', icon: '🎫' },
   ];
 
@@ -2064,8 +2056,8 @@ function SharedTripGuestView({ shareToken }) {
         )}
       </main>
 
-      {/* MOBILE BOTTOM-NAV FÜR GÄSTE (3 TABS, OHNE TECHNIK-MENÜ) */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-2 py-1.5 grid grid-cols-3 gap-1">
+      {/* MOBILE BOTTOM-NAV FÜR GÄSTE (2 TABS, OHNE TECHNIK-MENÜ) */}
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-2 py-1.5 grid grid-cols-2 gap-1">
         {navTabs.map((t) => (
           <button
             key={t.id}
