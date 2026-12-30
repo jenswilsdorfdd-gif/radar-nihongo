@@ -1,11 +1,12 @@
 // =============================================================================
 // SONAR_RADAR (radar-nihongo) – Stufe 8.1e: Mobile-First Reise-Dashboard
 // Datei: src/travel/TravelMapDashboard.jsx
-// Zweck: Kartenfreies, stressfreies Mobile-Dashboard mit Schnellfilter-Pills
+// Zweck: Kartenfreies, stressfreies Mobile-Dashboard (optimiert ab 320–360 px
+//        Viewport-Breite, z. B. Samsung Galaxy S22) mit Schnellfilter-Pills
 //        (Flüge, Züge, Fähren, Hotels, Mietwagen, Ziele), Fokus-Detailkarte
 //        mit 1-Klick-Kopieren der Buchungsnummer, Buchungssperre (🔒 Sichern /
 //        Sync-Schutz via is_locked), Google-Maps-Direktlink, Offline-Status &
-//        KI-Ziel-Entdecker (100 % read-only-fähig für Alexanders ?share=-Ansicht)
+//        KI-Ziel-Entdecker (read-only-fähig für Alexanders ?share=-Ansicht)
 // =============================================================================
 
 import React, { useMemo, useState } from 'react';
@@ -140,34 +141,34 @@ export default function TravelMapDashboard({
   };
 
   return (
-    <div className="space-y-4">
-      {/* OFFLINE-HINWEIS (WENN UNTERWEGS KEIN NETZ) */}
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-3 sm:space-y-4">
+      {/* OFFLINE-HINWEIS (KOMPAKT FÜR SCHMALE DISPLAYS AB 320 PX) */}
       {(isOffline || offlineCachedAt) && (
         <div
-          className={`px-3.5 py-2 rounded-2xl border text-[11px] flex items-center justify-between gap-2 ${
+          className={`w-full max-w-full min-w-0 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border text-[10px] sm:text-[11px] flex items-center justify-between gap-2 ${
             isOffline
               ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
               : 'bg-gray-900/70 border-gray-800 text-gray-400'
           }`}
         >
-          <span>
+          <span className="min-w-0 truncate">
             {isOffline
-              ? '📡 Offline-Modus: Gespeicherte Buchungsnummern & Reisedaten bleiben lesbar.'
+              ? '📡 Offline-Modus: Buchungsnummern lesbar'
               : `💾 Offline-Sicherung aktiv${
                   lockedCount > 0 ? ` • 🔒 ${lockedCount} gesichert` : ''
                 }`}
           </span>
           {offlineCachedAt && (
-            <span className="shrink-0 text-[10px] text-gray-500">
+            <span className="shrink-0 text-[9px] sm:text-[10px] text-gray-500 whitespace-nowrap">
               {formatDateTime(offlineCachedAt)}
             </span>
           )}
         </div>
       )}
 
-      {/* SCHNELLFILTER-PILLS + KI-ZIEL-ENTDECKER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 no-scrollbar">
+      {/* SCHNELLFILTER-PILLS + KI-ZIEL-ENTDECKER (OHNE NEGATIVE MARGINS) */}
+      <div className="w-full max-w-full min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="w-full max-w-full min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 no-scrollbar">
           {QUICK_FILTERS.map((f) => {
             const count = categoryCounts[f.value] || 0;
             const isActive = activeCategory === f.value;
@@ -176,7 +177,7 @@ export default function TravelMapDashboard({
                 key={f.value}
                 type="button"
                 onClick={() => onCategoryChange && onCategoryChange(f.value)}
-                className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                className={`shrink-0 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-bold border transition-all flex items-center gap-1 sm:gap-1.5 ${
                   isActive
                     ? 'bg-emerald-600 border-emerald-500 text-white shadow'
                     : 'bg-gray-900 border-gray-800 text-gray-300 hover:border-gray-700'
@@ -202,47 +203,49 @@ export default function TravelMapDashboard({
           <button
             type="button"
             onClick={onOpenExploreSearch}
-            className="shrink-0 px-3.5 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-xs font-bold text-cyan-200 transition-colors text-center"
+            className="w-full sm:w-auto shrink-0 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-[11px] sm:text-xs font-bold text-cyan-200 transition-colors text-center"
           >
             ✨ Ziel & Anreise erkunden
           </button>
         )}
       </div>
 
-      {/* STRESSFREI-FOKUS-DETAIL-ANSICHT (NUR FÜR DAS EINE AUSGEWÄHLTE ZIEL / VERKEHRSMITTEL) */}
+      {/* STRESSFREI-FOKUS-DETAIL-ANSICHT (AUSBRUCHSSICHER AUF 320–360 PX) */}
       {selectedItem && (
         <div
-          className={`rounded-3xl bg-gray-900 border-2 shadow-2xl overflow-hidden ${
+          className={`w-full max-w-full min-w-0 rounded-2xl sm:rounded-3xl bg-gray-900 border-2 shadow-2xl overflow-hidden ${
             selectedItem.is_locked ? 'border-amber-500/60' : 'border-emerald-500/60'
           }`}
         >
-          <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-950/60 via-gray-900 to-gray-900 border-b border-gray-800 flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-gray-950 border border-emerald-500/40 flex items-center justify-center text-2xl shrink-0">
+          <div className="p-3 sm:p-5 bg-gradient-to-r from-emerald-950/60 via-gray-900 to-gray-900 border-b border-gray-800 flex items-start justify-between gap-2 sm:gap-3">
+            <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gray-950 border border-emerald-500/40 flex items-center justify-center text-xl sm:text-2xl shrink-0">
                 {(ITEM_CATEGORY_OPTIONS.find((c) => c.value === selectedItem.category) || { icon: '🧳' }).icon}
               </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] font-bold uppercase text-emerald-300">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                  <span className="text-[10px] sm:text-[11px] font-bold uppercase text-emerald-300">
                     {(ITEM_CATEGORY_OPTIONS.find((c) => c.value === selectedItem.category) || { label: selectedItem.category }).label}
                   </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-200 border border-gray-700">
+                  <span className="text-[10px] px-1.5 sm:px-2 py-0.5 rounded-full bg-gray-800 text-gray-200 border border-gray-700">
                     {(BOOKING_STATUS_OPTIONS.find((s) => s.value === selectedItem.booking_status) || { label: selectedItem.booking_status }).label}
                   </span>
                   {selectedItem.is_locked && (
                     <span
                       title="Diese Buchung ist geprüft und beim Google-Drive-Sync vor Überschreiben geschützt."
-                      className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                      className="text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/40"
                     >
-                      {isReadOnlyGuest ? '🔒 Geprüft' : '🔒 Gesichert (Sync-Schutz)'}
+                      {isReadOnlyGuest ? '🔒 Geprüft' : '🔒 Gesichert'}
                     </span>
                   )}
                 </div>
-                <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5 leading-snug">
+                <h3 className="text-sm sm:text-lg font-extrabold text-white mt-0.5 leading-snug break-words">
                   {selectedItem.title}
                 </h3>
                 {selectedItem.provider && (
-                  <p className="text-xs text-gray-300 mt-0.5">{selectedItem.provider}</p>
+                  <p className="text-[11px] sm:text-xs text-gray-300 mt-0.5 break-words">
+                    {selectedItem.provider}
+                  </p>
                 )}
               </div>
             </div>
@@ -251,41 +254,41 @@ export default function TravelMapDashboard({
               type="button"
               onClick={() => onSelectItem && onSelectItem(null)}
               aria-label="Fokus-Ansicht schließen"
-              className="px-2.5 py-1 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-300"
+              className="shrink-0 px-2 sm:px-2.5 py-1 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-300"
             >
               ✕
             </button>
           </div>
 
-          <div className="p-4 sm:p-5 space-y-4">
-            {/* PROMINENTE BUCHUNGSNUMMER + PREIS (FÜR SCHNELLEN ZUGRIFF AM GATE / BAHNHOF) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-2xl bg-gray-950 border border-cyan-500/40 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[10px] uppercase tracking-wider text-cyan-300 font-bold">
-                    Buchungsnummer / Referenz
+          <div className="p-3 sm:p-5 space-y-3 sm:space-y-4">
+            {/* PROMINENTE BUCHUNGSNUMMER + PREIS */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+              <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gray-950 border border-cyan-500/40 flex items-center justify-between gap-2 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-cyan-300 font-bold">
+                    Buchungsnummer / Ref.
                   </p>
-                  <p className="text-base font-mono font-extrabold text-white truncate mt-0.5">
-                    {selectedItem.booking_ref || 'Keine Nummer hinterlegt'}
+                  <p className="text-sm sm:text-base font-mono font-extrabold text-white break-all sm:truncate mt-0.5">
+                    {selectedItem.booking_ref || 'Keine Nummer'}
                   </p>
                 </div>
                 {selectedItem.booking_ref && (
                   <button
                     type="button"
                     onClick={() => handleCopyBookingRef(selectedItem)}
-                    className="shrink-0 px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white"
+                    className="shrink-0 px-2.5 sm:px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-[11px] sm:text-xs font-bold text-white"
                   >
                     {copiedRefId === selectedItem.id ? 'Kopiert ✓' : 'Kopieren'}
                   </button>
                 )}
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-gray-400 font-bold">
+              <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2 min-w-0">
+                <div className="min-w-0">
+                  <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-gray-400 font-bold">
                     Preis / Kosten
                   </p>
-                  <p className="text-base font-extrabold text-emerald-300 mt-0.5">
+                  <p className="text-sm sm:text-base font-extrabold text-emerald-300 mt-0.5">
                     {selectedItem.cost_amount !== null && selectedItem.cost_amount !== undefined
                       ? formatMoney(selectedItem.cost_amount, selectedItem.cost_currency)
                       : 'Kein Betrag hinterlegt'}
@@ -295,26 +298,26 @@ export default function TravelMapDashboard({
             </div>
 
             {/* ROUTE & ZEITEN */}
-            <div className="p-3.5 rounded-2xl bg-gray-950/80 border border-gray-800 space-y-2 text-xs">
+            <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gray-950/80 border border-gray-800 space-y-1.5 sm:space-y-2 text-[11px] sm:text-xs min-w-0">
               {(selectedItem.location_from || selectedItem.location_to) && (
-                <div className="flex items-start gap-2">
+                <div className="flex items-start gap-2 min-w-0">
                   <span className="text-gray-500 shrink-0">Route:</span>
-                  <span className="text-gray-100 font-semibold">
+                  <span className="text-gray-100 font-semibold min-w-0 break-words">
                     {selectedItem.location_from || '—'} → {selectedItem.location_to || '—'}
                   </span>
                 </div>
               )}
               {(selectedItem.starts_at || selectedItem.ends_at) && (
-                <div className="flex items-start gap-2">
+                <div className="flex items-start gap-2 min-w-0">
                   <span className="text-gray-500 shrink-0">Zeit:</span>
-                  <span className="text-gray-100 font-semibold">
+                  <span className="text-gray-100 font-semibold min-w-0 break-words">
                     {formatDateTime(selectedItem.starts_at) || '—'}
                     {selectedItem.ends_at ? ` bis ${formatDateTime(selectedItem.ends_at)}` : ''}
                   </span>
                 </div>
               )}
               {selectedItem.notes && (
-                <div className="pt-1 border-t border-gray-800/80 text-gray-300 whitespace-pre-line leading-relaxed">
+                <div className="pt-1.5 border-t border-gray-800/80 text-gray-300 whitespace-pre-line break-words [overflow-wrap:anywhere] leading-relaxed">
                   {selectedItem.notes}
                 </div>
               )}
@@ -322,12 +325,12 @@ export default function TravelMapDashboard({
 
             {/* GESPEICHERTE KI-HIGHLIGHTS & ANREISE-INFOS (FALLS VORHANDEN) */}
             {selectedItem.ai_insights && (
-              <div className="p-3.5 rounded-2xl bg-emerald-950/25 border border-emerald-500/30 space-y-2.5">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-emerald-950/25 border border-emerald-500/30 space-y-2 min-w-0">
+                <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-300">
                   ✨ Ziel-Kurzinfo & Highlights
                 </p>
                 {selectedItem.ai_insights.short_description && (
-                  <p className="text-xs text-gray-200 leading-relaxed">
+                  <p className="text-[11px] sm:text-xs text-gray-200 leading-relaxed break-words">
                     {selectedItem.ai_insights.short_description}
                   </p>
                 )}
@@ -337,7 +340,7 @@ export default function TravelMapDashboard({
                       {selectedItem.ai_insights.highlights.map((hl, idx) => (
                         <li
                           key={idx}
-                          className="text-xs text-gray-300 bg-gray-950/70 rounded-xl px-3 py-2 border border-gray-800"
+                          className="text-[11px] sm:text-xs text-gray-300 bg-gray-950/70 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 border border-gray-800 break-words"
                         >
                           <strong className="text-white">{hl.title}:</strong> {hl.description}
                         </li>
@@ -348,7 +351,7 @@ export default function TravelMapDashboard({
             )}
 
             {/* AKTIONS-LEISTE FÜR DIESES ZIEL */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-0.5">
               {!isReadOnlyGuest && canEdit && onToggleLockItem && (
                 <button
                   type="button"
@@ -359,7 +362,7 @@ export default function TravelMapDashboard({
                       ? 'Sync-Schutz aufheben, damit Google Drive diesen Baustein wieder aktualisieren darf'
                       : 'Geprüfte Buchung einfrieren: Google-Drive-Sync überspringt diesen Baustein und seinen Beleg künftig'
                   }
-                  className={`px-3.5 py-2 rounded-xl border text-xs font-extrabold transition-colors disabled:opacity-50 ${
+                  className={`px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-extrabold transition-colors disabled:opacity-50 ${
                     selectedItem.is_locked
                       ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-500/50 text-amber-200'
                       : 'bg-emerald-600/25 hover:bg-emerald-600/40 border-emerald-500/50 text-emerald-100'
@@ -378,9 +381,9 @@ export default function TravelMapDashboard({
                   href={buildGoogleMapsLink(selectedItem)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-bold text-gray-100"
+                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] sm:text-xs font-bold text-gray-100"
                 >
-                  🗺️ In Google Maps öffnen
+                  🗺️ Google Maps
                 </a>
               )}
 
@@ -397,9 +400,9 @@ export default function TravelMapDashboard({
                       itemToAttach: selectedItem,
                     })
                   }
-                  className="px-3 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-xs font-bold text-cyan-200"
+                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-[11px] sm:text-xs font-bold text-cyan-200"
                 >
-                  ✨ Anreise, Links & Highlights
+                  ✨ Anreise & Highlights
                 </button>
               )}
 
@@ -407,7 +410,7 @@ export default function TravelMapDashboard({
                 <button
                   type="button"
                   onClick={() => onEditItem(selectedItem)}
-                  className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-semibold text-gray-200"
+                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-[11px] sm:text-xs font-semibold text-gray-200"
                 >
                   ✏️ Bearbeiten
                 </button>
@@ -423,7 +426,7 @@ export default function TravelMapDashboard({
                       ? 'Gesicherte Buchung zuerst entsperren, um sie zu löschen'
                       : 'Baustein löschen'
                   }
-                  className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-red-300"
+                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] sm:text-xs font-semibold text-red-300"
                 >
                   🗑️ Löschen
                 </button>
@@ -434,35 +437,35 @@ export default function TravelMapDashboard({
       )}
 
       {/* KOMPAKTE, SCHNELL TIPPBARE ETAPPEN- / TICKET-AUSWAHL */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400">
+      <div className="w-full max-w-full min-w-0 space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5 sm:px-1 min-w-0">
+          <h3 className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-400 truncate">
             {mode === 'tickets'
-              ? `Gebuchte Tickets & Nummern (${filteredItems.length})`
-              : `Etappen & Ziele antippen (${filteredItems.length})`}
+              ? `Tickets & Nummern (${filteredItems.length})`
+              : `Etappen & Ziele (${filteredItems.length})`}
           </h3>
           {selectedItem && (
             <button
               type="button"
               onClick={() => onSelectItem && onSelectItem(null)}
-              className="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
+              className="shrink-0 text-[10px] sm:text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
             >
-              Auswahl aufheben
+              Schließen
             </button>
           )}
         </div>
 
         {filteredItems.length === 0 ? (
-          <div className="p-6 rounded-2xl bg-gray-900/70 border border-dashed border-gray-800 text-center space-y-2">
-            <p className="text-sm font-semibold text-gray-300">
+          <div className="p-5 sm:p-6 rounded-2xl bg-gray-900/70 border border-dashed border-gray-800 text-center space-y-1.5">
+            <p className="text-xs sm:text-sm font-semibold text-gray-300">
               Keine Einträge für diesen Filter
             </p>
-            <p className="text-xs text-gray-500">
+            <p className="text-[11px] sm:text-xs text-gray-500">
               Wähle „Alle“ oder tippe auf „Ziel & Anreise erkunden“, um ein neues Zwischenziel anzulegen.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="w-full max-w-full grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
             {filteredItems.map((item, idx) => {
               const isSelected = item.id === selectedItemId;
               const catMeta = ITEM_CATEGORY_OPTIONS.find((c) => c.value === item.category) || {
@@ -475,7 +478,7 @@ export default function TravelMapDashboard({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectItem && onSelectItem(isSelected ? null : item)}
-                  className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
+                  className={`w-full max-w-full min-w-0 overflow-hidden text-left p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all flex items-center justify-between gap-2 sm:gap-3 ${
                     isSelected
                       ? item.is_locked
                         ? 'bg-amber-950/30 border-amber-500 shadow-lg'
@@ -487,12 +490,12 @@ export default function TravelMapDashboard({
                       : 'bg-gray-900/80 border-gray-800 hover:border-gray-700'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-center text-lg shrink-0">
+                  <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-center text-base sm:text-lg shrink-0">
                       {catMeta.icon}
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
                         <span className="text-[10px] font-bold text-gray-500">#{idx + 1}</span>
                         {shortDate && (
                           <span className="text-[10px] font-semibold text-emerald-300">
@@ -500,14 +503,14 @@ export default function TravelMapDashboard({
                           </span>
                         )}
                         {item.booking_ref && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800/60 truncate max-w-[110px]">
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800/60 truncate max-w-[88px] sm:max-w-[110px]">
                             {item.booking_ref}
                           </span>
                         )}
                         {item.is_locked && (
                           <span
                             title="Buchung gesichert (Sync-Schutz aktiv)"
-                            className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-700/50"
+                            className="text-[10px] font-bold px-1 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-700/50"
                           >
                             🔒
                           </span>
@@ -517,7 +520,7 @@ export default function TravelMapDashboard({
                         {item.title}
                       </p>
                       {(item.location_from || item.location_to) && (
-                        <p className="text-[11px] text-gray-400 truncate">
+                        <p className="text-[10px] sm:text-[11px] text-gray-400 truncate">
                           {item.location_from ? `${item.location_from} → ` : ''}
                           {item.location_to || ''}
                         </p>
@@ -525,13 +528,13 @@ export default function TravelMapDashboard({
                     </div>
                   </div>
 
-                  <div className="shrink-0 text-right">
+                  <div className="shrink-0 text-right pl-1">
                     {item.cost_amount !== null && item.cost_amount !== undefined && (
-                      <p className="text-xs font-extrabold text-emerald-300">
+                      <p className="text-[11px] sm:text-xs font-extrabold text-emerald-300 whitespace-nowrap">
                         {formatMoney(item.cost_amount, item.cost_currency)}
                       </p>
                     )}
-                    <span className="text-[10px] text-gray-500">
+                    <span className="text-[9px] sm:text-[10px] text-gray-500 whitespace-nowrap">
                       {isSelected ? 'Aktiv ●' : 'Details ›'}
                     </span>
                   </div>
