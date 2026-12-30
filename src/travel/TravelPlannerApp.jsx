@@ -3,7 +3,8 @@
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Haupt-Workspace für /reiseplaner (Reisen, Baustein-Timeline, Kosten,
 //        JSON-Import, Mitreisenden-Freigaben, Owner-Rollenverwaltung,
-//        Google-Drive-Ordner-Sync & stille Owner-Ausnahmeregel)
+//        Google-Drive-Ordner-Sync inkl. Reise-Filter & "Alle Ordner laden"
+//        sowie stille Owner-Ausnahmeregel)
 // =============================================================================
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -167,6 +168,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
   // --- STUFE 8.1c: GOOGLE-DRIVE-ORDNER & AUTO-CRON (EXKLUSIV OWNER) ---
   const [driveFolders, setDriveFolders] = useState([]);
+  const [driveFolderMode, setDriveFolderMode] = useState('travel'); // 'travel' | 'all'
   const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
   const [selectedDriveFolderId, setSelectedDriveFolderId] = useState('');
   const [driveAutoSyncEnabled, setDriveAutoSyncEnabled] = useState(true);
@@ -276,30 +278,35 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     [isOwnerRole]
   );
 
-  const loadDriveFolders = useCallback(async () => {
-    if (!isOwnerRole) return;
-    setDriveFoldersLoading(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
-        body: { action: 'list_folders' },
-      });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-      const folders = Array.isArray(data?.folders) ? data.folders : [];
-      setDriveFolders(folders);
-      setSelectedDriveFolderId((prev) => {
-        if (prev) return prev;
-        const preferred =
-          folders.find((f) => String(f.name || '').toLowerCase().includes('urlaub_2027')) ||
-          folders[0];
-        return preferred?.id || '';
-      });
-    } catch (err) {
-      showError(err?.message || 'Google-Drive-Ordner konnten nicht geladen werden.');
-    } finally {
-      setDriveFoldersLoading(false);
-    }
-  }, [isOwnerRole]);
+  const loadDriveFolders = useCallback(
+    async (mode = 'travel') => {
+      if (!isOwnerRole) return;
+      const targetMode = mode === 'all' ? 'all' : 'travel';
+      setDriveFoldersLoading(true);
+      try {
+        const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+          body: { action: 'list_folders', mode: targetMode },
+        });
+        if (error) throw error;
+        if (data?.error) throw new Error(data.error);
+        const folders = Array.isArray(data?.folders) ? data.folders : [];
+        setDriveFolders(folders);
+        setDriveFolderMode(targetMode);
+        setSelectedDriveFolderId((prev) => {
+          if (prev) return prev;
+          const preferred =
+            folders.find((f) => String(f.name || '').toLowerCase().includes('urlaub_2027')) ||
+            folders[0];
+          return preferred?.id || '';
+        });
+      } catch (err) {
+        showError(err?.message || 'Google-Drive-Ordner konnten nicht geladen werden.');
+      } finally {
+        setDriveFoldersLoading(false);
+      }
+    },
+    [isOwnerRole]
+  );
 
   useEffect(() => {
     if (!isOwnerRole) return;
@@ -308,7 +315,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
   useEffect(() => {
     if (!isOwnerRole) return;
-    loadDriveFolders();
+    loadDriveFolders('travel');
   }, [isOwnerRole, loadDriveFolders]);
 
   const handleSyncDriveNow = async () => {
@@ -629,6 +636,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
+  const hasSelectedDriveSourceOutsideList = Boolean(
+    driveSource?.drive_folder_id &&
+      !driveFolders.some((f) => f.id === driveSource.drive_folder_id)
+  );
+
   return (
     <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col">
       {/* TOPBAR */}
@@ -937,17 +949,41 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                             Google-Drive-Ordner & Auto-Cron
                           </h3>
                           <p className="text-[11px] text-gray-400">
-                            Ordner für diese Reise zuordnen – der Cronjob synchronisiert Änderungen automatisch.
+                            {driveFolderMode === 'all'
+                              ? `Alle Google-Drive-Ordner geladen (${driveFolders.length} Ordner).`
+                              : `Reise- & Urlaubs-Filter aktiv (${driveFolders.length} passende Ordner).`}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={loadDriveFolders}
-                          disabled={driveFoldersLoading || driveSyncing}
-                          className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-[11px] font-semibold text-gray-200"
-                        >
-                          {driveFoldersLoading ? 'Lädt Ordner...' : 'Ordner neu laden'}
-                        </button>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => loadDriveFolders('travel')}
+                            disabled={driveFoldersLoading || driveSyncing}
+                            className={`px-2.5 py-1 rounded-lg disabled:opacity-50 border text-[11px] font-semibold transition-colors ${
+                              driveFolderMode === 'travel'
+                                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/30'
+                                : 'bg-gray-800 hover:bg-gray-700 border-gray-700 text-gray-200'
+                            }`}
+                          >
+                            {driveFoldersLoading && driveFolderMode === 'travel'
+                              ? 'Lädt...'
+                              : 'Reise-Ordner'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => loadDriveFolders('all')}
+                            disabled={driveFoldersLoading || driveSyncing}
+                            className={`px-2.5 py-1 rounded-lg disabled:opacity-50 border text-[11px] font-semibold transition-colors ${
+                              driveFolderMode === 'all'
+                                ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200 hover:bg-cyan-500/30'
+                                : 'bg-gray-800 hover:bg-gray-700 border-gray-700 text-gray-200'
+                            }`}
+                          >
+                            {driveFoldersLoading && driveFolderMode === 'all'
+                              ? 'Lädt alle...'
+                              : 'Alle Ordner laden'}
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
@@ -958,6 +994,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                             className="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-xs text-white focus:outline-none focus:border-emerald-500"
                           >
                             <option value="">Google-Drive-Ordner auswählen...</option>
+                            {hasSelectedDriveSourceOutsideList && (
+                              <option value={driveSource.drive_folder_id}>
+                                {driveSource.drive_folder_name} (Aktuell verknüpft)
+                              </option>
+                            )}
                             {driveFolders.map((folder) => (
                               <option key={folder.id} value={folder.id}>
                                 {folder.name}
