@@ -3,8 +3,8 @@
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Haupt-Workspace für /reiseplaner (Reisen, Baustein-Timeline, Kosten,
 //        JSON-Import, Mitreisenden-Freigaben, Owner-Rollenverwaltung,
-//        Google-Drive-Ordner-Sync inkl. Reise-Filter & "Alle Ordner laden"
-//        sowie stille Owner-Ausnahmeregel)
+//        Google-Drive-Ordner-Sync inkl. Reise-Filter & "Alle Ordner laden",
+//        stille Owner-Ausnahmeregel & widerrufbarer Nur-Lesen-Link für Alexander)
 // =============================================================================
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -165,6 +165,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [shareUserId, setShareUserId] = useState('');
   const [sharePermission, setSharePermission] = useState('read');
   const [shareSaving, setShareSaving] = useState(false);
+  const [alexGuestLink, setAlexGuestLink] = useState(null);
+  const [alexLinkBusy, setAlexLinkBusy] = useState(false);
 
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importJsonText, setImportJsonText] = useState('');
@@ -323,6 +325,119 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     if (!isOwnerRole) return;
     loadDriveSourceForTrip(selectedTripId);
   }, [isOwnerRole, selectedTripId, loadDriveSourceForTrip]);
+
+  // --- STUFE 8.1d: WIDERRUFBARER NUR-LESEN-LINK FÜR ALEXANDER (OHNE LOGIN) ---
+  const buildGuestShareUrl = useCallback((token) => {
+    if (!token) return '';
+    return `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(
+      token
+    )}`;
+  }, []);
+
+  const loadAlexGuestLink = useCallback(
+    async (tripId) => {
+      if (!tripId) {
+        setAlexGuestLink(null);
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('travel_guest_links')
+          .select('*')
+          .eq('trip_id', tripId)
+          .eq('is_active', true)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        setAlexGuestLink(data || null);
+      } catch {
+        setAlexGuestLink(null);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!selectedTripId || (!isSelectedTripOwner && !isOwnerRole)) {
+      setAlexGuestLink(null);
+      return;
+    }
+    loadAlexGuestLink(selectedTripId);
+  }, [selectedTripId, isSelectedTripOwner, isOwnerRole, loadAlexGuestLink]);
+
+  const handleShareWithAlex = async () => {
+    if (!selectedTrip || (!isSelectedTripOwner && !isOwnerRole)) return;
+    setAlexLinkBusy(true);
+    try {
+      let activeLink = alexGuestLink && alexGuestLink.is_active ? alexGuestLink : null;
+
+      if (!activeLink) {
+        const { data, error } = await supabase
+          .from('travel_guest_links')
+          .insert({
+            trip_id: selectedTrip.id,
+            created_by: userId,
+            label: 'Alexander',
+            is_active: true,
+          })
+          .select('*')
+          .single();
+        if (error) throw error;
+        activeLink = data;
+        setAlexGuestLink(data);
+      }
+
+      const shareUrl = buildGuestShareUrl(activeLink.token);
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareUrl);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+
+      showSuccess(
+        copied
+          ? 'Reiselink für Alexander erstellt & in die Zwischenablage kopiert (Nur Lesen, ohne Login).'
+          : 'Reiselink für Alexander ist aktiv – du kannst ihn im Tab „Mitreisende“ kopieren.'
+      );
+    } catch (err) {
+      showError(err?.message || 'Reiselink für Alexander konnte nicht erstellt werden.');
+    } finally {
+      setAlexLinkBusy(false);
+    }
+  };
+
+  const handleRevokeAlexLink = async () => {
+    if (!alexGuestLink?.id) return;
+    if (
+      !window.confirm(
+        'Aktiven Reiselink für Alexander wirklich widerrufen? Der bisherige Link funktioniert danach sofort nicht mehr.'
+      )
+    ) {
+      return;
+    }
+    setAlexLinkBusy(true);
+    try {
+      const { error } = await supabase
+        .from('travel_guest_links')
+        .update({
+          is_active: false,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', alexGuestLink.id);
+      if (error) throw error;
+      setAlexGuestLink(null);
+      showSuccess('Reiselink für Alexander wurde widerrufen.');
+    } catch (err) {
+      showError(err?.message || 'Reiselink konnte nicht widerrufen werden.');
+    } finally {
+      setAlexLinkBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOwnerRole) return;
@@ -943,6 +1058,16 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
+                    {(isSelectedTripOwner || isOwnerRole) && (
+                      <button
+                        type="button"
+                        onClick={handleShareWithAlex}
+                        disabled={alexLinkBusy}
+                        className="px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 disabled:opacity-50 border border-cyan-500/40 text-xs font-bold text-cyan-200 transition-colors"
+                      >
+                        {alexLinkBusy ? 'Erstelle Link...' : '🔗 Reiselink mit Alex teilen'}
+                      </button>
+                    )}
                     {canEditSelectedTrip && (
                       <button
                         type="button"
@@ -1260,6 +1385,65 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               {/* TAB 2: MITREISENDE / FREIGABEN */}
               {activeSubTab === 'shares' && (
                 <div className="p-5 sm:p-6 space-y-5">
+                  {(isSelectedTripOwner || isOwnerRole) && (
+                    <div className="p-4 rounded-2xl bg-gray-950/90 border border-cyan-500/30 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                            Direkt-Reiselink für Alexander (Nur Lesen, ohne Login)
+                          </h3>
+                          <p className="text-[11px] text-gray-400">
+                            Kein Account und kein Login-Stress – zeigt ausschließlich diese Reise im Nur-Lesen-Modus und ist jederzeit widerrufbar.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleShareWithAlex}
+                          disabled={alexLinkBusy}
+                          className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs font-bold text-white shadow transition-colors"
+                        >
+                          {alexLinkBusy
+                            ? 'Lädt...'
+                            : alexGuestLink
+                            ? '🔗 Link kopieren'
+                            : '🔗 Reiselink mit Alex teilen'}
+                        </button>
+                      </div>
+
+                      {alexGuestLink ? (
+                        <div className="space-y-2">
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              readOnly
+                              value={buildGuestShareUrl(alexGuestLink.token)}
+                              onFocus={(e) => e.target.select()}
+                              className="flex-1 px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-[11px] font-mono text-cyan-200"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleRevokeAlexLink}
+                              disabled={alexLinkBusy}
+                              className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 border border-red-500/40 text-xs font-semibold text-red-300"
+                            >
+                              Link widerrufen
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-gray-400">
+                            Status: <strong className="text-emerald-300">Aktiv</strong>
+                            {alexGuestLink.last_accessed_at
+                              ? ` • Zuletzt geöffnet: ${formatDateTime(alexGuestLink.last_accessed_at)}`
+                              : ' • Noch nicht geöffnet'}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-gray-500">
+                          Aktuell ist kein Direkt-Link für diese Reise aktiv.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {isSelectedTripOwner && (
                     <form
                       onSubmit={handleAddShare}
@@ -1995,11 +2179,237 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   );
 }
 
+function SharedTripGuestView({ shareToken }) {
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [guestLabel, setGuestLabel] = useState('Gast');
+  const [trip, setTrip] = useState(null);
+  const [items, setItems] = useState([]);
+
+  const loadSharedTrip = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+        body: { action: 'get_shared_trip', share_token: shareToken },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      if (!data?.trip) throw new Error('Reisedaten konnten nicht geladen werden.');
+      setGuestLabel(data.label || 'Gast');
+      setTrip(data.trip);
+      setItems(Array.isArray(data.items) ? data.items : []);
+    } catch (err) {
+      setTrip(null);
+      setItems([]);
+      setErrorMsg(
+        err?.message || 'Dieser Reiselink ist ungültig oder wurde widerrufen.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [shareToken]);
+
+  useEffect(() => {
+    loadSharedTrip();
+  }, [loadSharedTrip]);
+
+  const totals = useMemo(() => calculateTripTotals(items), [items]);
+  const statusLabel =
+    TRIP_STATUS_OPTIONS.find((s) => s.value === trip?.status)?.label || trip?.status;
+
+  return (
+    <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col">
+      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-4 sm:px-6 py-3">
+        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-xl">
+              🧭
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-base sm:text-lg font-extrabold tracking-wide text-white">
+                  SONAR Reiseplaner
+                </h1>
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-200 border-cyan-500/40">
+                  Nur Lesen • {guestLabel}
+                </span>
+              </div>
+              <p className="text-[11px] text-gray-400">
+                Geteilte Reiseansicht (automatisch aktuell, kein Login nötig)
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={loadSharedTrip}
+            disabled={loading}
+            className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors"
+          >
+            {loading ? 'Aktualisiert...' : '↻ Aktualisieren'}
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
+        {loading ? (
+          <div className="p-10 rounded-3xl bg-gray-900 border border-gray-800 text-center text-sm text-gray-400">
+            Reiseplan wird geladen...
+          </div>
+        ) : errorMsg ? (
+          <div className="p-8 rounded-3xl bg-gray-900 border border-red-500/40 text-center space-y-3">
+            <div className="text-3xl">🔒</div>
+            <h2 className="text-base font-bold text-white">Reiselink nicht verfügbar</h2>
+            <p className="text-xs text-red-200">{errorMsg}</p>
+          </div>
+        ) : (
+          <div className="rounded-3xl bg-gray-900 border border-gray-800 overflow-hidden shadow-xl">
+            <div className="p-5 sm:p-6 border-b border-gray-800 bg-gradient-to-r from-gray-900 via-gray-900 to-emerald-950/30">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <h2 className="text-xl font-extrabold text-white">{trip.title}</h2>
+                    {statusLabel && (
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 border border-gray-700">
+                        {statusLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 text-xs text-gray-400 flex-wrap">
+                    {trip.destination && <span>📍 {trip.destination}</span>}
+                    <span>🗓️ {formatDateRange(trip.start_date, trip.end_date)}</span>
+                    <span>💱 {trip.currency}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 pt-4 border-t border-gray-800/80 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-gray-400">Bausteine:</span>
+                <span className="text-xs font-bold text-white bg-gray-800 px-2.5 py-1 rounded-lg">
+                  {items.length}
+                </span>
+                <span className="text-xs text-gray-400 ml-2">Gesamtkosten (ohne Storno):</span>
+                {Object.keys(totals).length === 0 ? (
+                  <span className="text-xs font-semibold text-gray-500">
+                    0,00 {trip.currency}
+                  </span>
+                ) : (
+                  Object.entries(totals).map(([curr, sum]) => (
+                    <span
+                      key={curr}
+                      className="text-xs font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 rounded-lg"
+                    >
+                      {formatMoney(sum, curr)}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                Chronologische Reise-Bausteine
+              </h3>
+
+              {items.length === 0 ? (
+                <div className="p-8 rounded-2xl bg-gray-950/60 border border-dashed border-gray-800 text-center text-xs text-gray-400">
+                  Aktuell sind noch keine Bausteine eingetragen.
+                </div>
+              ) : (
+                items.map((item) => {
+                  const catMeta = ITEM_CATEGORY_OPTIONS.find((c) => c.value === item.category) || {
+                    label: item.category,
+                    icon: '🧳',
+                  };
+                  const itemStatusMeta = BOOKING_STATUS_OPTIONS.find(
+                    (s) => s.value === item.booking_status
+                  ) || { label: item.booking_status };
+                  const startText = formatDateTime(item.starts_at);
+                  const endText = formatDateTime(item.ends_at);
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 rounded-2xl bg-gray-950/80 border ${
+                        item.booking_status === 'cancelled'
+                          ? 'border-red-900/50 opacity-65'
+                          : 'border-gray-800'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-center text-lg shrink-0">
+                            {catMeta.icon}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[11px] font-bold uppercase text-emerald-400">
+                                {catMeta.label}
+                              </span>
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 border border-gray-700">
+                                {itemStatusMeta.label}
+                              </span>
+                              {item.booking_ref && (
+                                <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800/50">
+                                  Ref: {item.booking_ref}
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="text-sm font-bold text-white mt-1">{item.title}</h4>
+                            <div className="text-xs text-gray-400 mt-1 space-y-0.5">
+                              {item.provider && <p>Anbieter: {item.provider}</p>}
+                              {(item.location_from || item.location_to) && (
+                                <p>
+                                  Route: {item.location_from || '—'} → {item.location_to || '—'}
+                                </p>
+                              )}
+                              {(startText || endText) && (
+                                <p>
+                                  Zeit: {startText || '—'}
+                                  {endText ? ` bis ${endText}` : ''}
+                                </p>
+                              )}
+                              {item.notes && (
+                                <p className="text-gray-300 pt-1 whitespace-pre-line">{item.notes}</p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {item.cost_amount !== null && item.cost_amount !== undefined && (
+                          <span className="text-sm font-extrabold text-emerald-300">
+                            {formatMoney(item.cost_amount, item.cost_currency)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
 export default function TravelPlannerApp({ session, onExitTravel }) {
+  // Login-freier Direkt-Lese-Link (?share=<token>, z. B. für Alexander)
+  const shareToken = useMemo(() => {
+    try {
+      return (new URLSearchParams(window.location.search).get('share') || '').trim();
+    } catch {
+      return '';
+    }
+  }, []);
+
   // Stille Owner-Ausnahmeregel: Kein Umbau des bestehenden Magic-Link-Systems.
   // Einmaliger Aufruf mit ?owner_key=... speichert den Schlüssel lokal, bereinigt
   // die URL und erneuert abgelaufene Owner-Sitzungen automatisch im Hintergrund.
   useEffect(() => {
+    if (shareToken) return;
     let cancelled = false;
     (async () => {
       try {
@@ -2035,7 +2445,11 @@ export default function TravelPlannerApp({ session, onExitTravel }) {
     return () => {
       cancelled = true;
     };
-  }, [session?.user]);
+  }, [session?.user, shareToken]);
+
+  if (shareToken) {
+    return <SharedTripGuestView shareToken={shareToken} />;
+  }
 
   return (
     <TravelAuthGate session={session} onExitTravel={onExitTravel}>
