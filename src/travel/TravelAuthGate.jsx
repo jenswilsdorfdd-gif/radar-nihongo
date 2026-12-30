@@ -1,7 +1,7 @@
 // =============================================================================
 // SONAR_RADAR (radar-nihongo) – Stufe 8.1b: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelAuthGate.jsx
-// Zweck: Passwortloses E-Mail-OTP-Auth-, Self-Signup- & 3-Rollen-Gate für /reiseplaner
+// Zweck: Passwortloses Magic-Link-Auth-Gate (1:1 wie Welcome.jsx) + 3-Rollen-Weiche
 // =============================================================================
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -13,12 +13,10 @@ import {
 } from './travelApi';
 
 export default function TravelAuthGate({ session, onExitTravel, children }) {
-  const [step, setStep] = useState('email'); // 'email' | 'code'
   const [email, setEmail] = useState('');
-  const [otpCode, setOtpCode] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
-  const [authInfo, setAuthInfo] = useState('');
+  const [linkSentTo, setLinkSentTo] = useState('');
 
   const [roleRow, setRoleRow] = useState(null);
   const [roleLoading, setRoleLoading] = useState(false);
@@ -52,11 +50,10 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
     }
   }, [session?.user?.id, loadOrRegisterRole]);
 
-  // Schritt 1: Einmal-Code (OTP) an E-Mail senden (ohne Passwort)
-  const handleSendOtp = async (e) => {
+  // Passwortloser Magic-Link-Versand (identisch zu Welcome.jsx, mit Ziel /reiseplaner)
+  const handleSendMagicLink = async (e) => {
     if (e) e.preventDefault();
     setAuthError('');
-    setAuthInfo('');
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -66,53 +63,32 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
 
     setAuthLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
+      const redirectUrl = `${window.location.origin}/reiseplaner`;
+
+      const supabaseCall = supabase.auth.signInWithOtp({
         email: cleanEmail,
         options: {
           shouldCreateUser: true,
+          emailRedirectTo: redirectUrl,
         },
       });
-      if (error) throw error;
 
-      setStep('code');
-      setOtpCode('');
-      setAuthInfo(
-        `Wir haben einen Einmal-Code an ${cleanEmail} gesendet. Bitte gib den Code aus der E-Mail hier ein (alternativ funktioniert auch der enthaltene Anmelde-Link).`
+      // 4-Sekunden-Notbremse analog zu Welcome.jsx
+      const timeoutPromise = new Promise((resolve) =>
+        setTimeout(() => resolve({ timeout: true }), 4000)
       );
+
+      const result = await Promise.race([supabaseCall, timeoutPromise]);
+
+      if (result && result.timeout) {
+        setLinkSentTo(cleanEmail);
+      } else if (result?.error) {
+        setAuthError(result.error.message || 'Magic-Link konnte nicht gesendet werden.');
+      } else {
+        setLinkSentTo(cleanEmail);
+      }
     } catch (err) {
-      setAuthError(err.message || 'Einmal-Code konnte nicht gesendet werden.');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  // Schritt 2: Einmal-Code verifizieren
-  const handleVerifyOtp = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthInfo('');
-
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanToken = otpCode.replace(/\s+/g, '').trim();
-
-    if (!cleanToken || cleanToken.length < 6) {
-      setAuthError('Bitte den vollständigen Code aus deiner E-Mail eingeben.');
-      return;
-    }
-
-    setAuthLoading(true);
-    try {
-      const { error } = await supabase.auth.verifyOtp({
-        email: cleanEmail,
-        token: cleanToken,
-        type: 'email',
-      });
-      if (error) throw error;
-      // Session-Wechsel wird automatisch über App.jsx (onAuthStateChange) übernommen
-    } catch (err) {
-      setAuthError(
-        err.message || 'Der Code ist ungültig oder abgelaufen. Bitte fordere einen neuen Code an.'
-      );
+      setAuthError(err.message || 'Magic-Link konnte nicht gesendet werden.');
     } finally {
       setAuthLoading(false);
     }
@@ -122,12 +98,11 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
     await supabase.auth.signOut();
     setRoleRow(null);
     setRoleError('');
-    setStep('email');
-    setOtpCode('');
+    setLinkSentTo('');
   };
 
   // ---------------------------------------------------------------------------
-  // 1. Nicht eingeloggt -> Passwortloser E-Mail-OTP-Login für /reiseplaner
+  // 1. Nicht eingeloggt -> Passwortloser Magic-Link-Screen (wie Welcome.jsx)
   // ---------------------------------------------------------------------------
   if (!session?.user) {
     return (
@@ -143,7 +118,7 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
                   SONAR Reiseplaner
                 </h1>
                 <p className="text-xs text-gray-400">
-                  Passwortloser Zugang per E-Mail-Code
+                  Passwortloser Magic-Link-Zugang
                 </p>
               </div>
             </div>
@@ -165,14 +140,45 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
             </div>
           )}
 
-          {authInfo && (
-            <div className="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs leading-relaxed">
-              {authInfo}
-            </div>
-          )}
+          {linkSentTo ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-100 text-xs leading-relaxed space-y-2">
+                <p className="font-bold text-emerald-300 text-sm">
+                  ✅ Magic-Link verschickt!
+                </p>
+                <p>
+                  Wir haben dir den Anmelde-Link an{' '}
+                  <span className="font-semibold text-white">{linkSentTo}</span> gesendet.
+                </p>
+                <p className="text-emerald-200/90">
+                  Öffne jetzt dein Postfach (auch Spam) und klicke in der E-Mail einfach auf{' '}
+                  <strong className="text-white">„SYSTEM BETRETEN“</strong> – du wirst direkt ohne Passwort eingeloggt.
+                </p>
+              </div>
 
-          {step === 'email' ? (
-            <form onSubmit={handleSendOtp} className="space-y-4">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={authLoading}
+                  onClick={handleSendMagicLink}
+                  className="flex-1 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors"
+                >
+                  {authLoading ? 'Sende...' : 'Link erneut senden'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLinkSentTo('');
+                    setAuthError('');
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-semibold text-gray-300 transition-colors"
+                >
+                  Andere Mail
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSendMagicLink} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-300 mb-1.5">
                   E-Mail-Adresse
@@ -182,7 +188,7 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@beispiel.de"
+                  placeholder="deine@email.de"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-gray-950 border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500"
                   required
                 />
@@ -193,64 +199,13 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
                 disabled={authLoading}
                 className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 font-bold text-xs uppercase tracking-wider text-white shadow-lg transition-all"
               >
-                {authLoading ? 'Code wird gesendet...' : 'Einmal-Code per E-Mail senden'}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
-              <div className="p-3 rounded-xl bg-gray-950 border border-gray-800 text-xs text-gray-300 flex items-center justify-between gap-2">
-                <span className="truncate">{email.trim().toLowerCase()}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep('email');
-                    setAuthError('');
-                    setAuthInfo('');
-                  }}
-                  className="text-cyan-400 hover:text-cyan-300 font-semibold shrink-0"
-                >
-                  Ändern
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                  Einmal-Code aus deiner E-Mail
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={10}
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value)}
-                  placeholder="z. B. 123456"
-                  className="w-full px-3.5 py-3 rounded-xl bg-gray-950 border border-gray-700 text-center text-lg font-mono tracking-[0.3em] text-white placeholder-gray-600 focus:outline-none focus:border-emerald-500"
-                  required
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 font-bold text-xs uppercase tracking-wider text-white shadow-lg transition-all"
-              >
-                {authLoading ? 'Code wird geprüft...' : 'Code bestätigen & einloggen'}
-              </button>
-
-              <button
-                type="button"
-                disabled={authLoading}
-                onClick={handleSendOtp}
-                className="w-full py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors"
-              >
-                Neuen Code anfordern
+                {authLoading ? 'Sende Daten...' : 'Magic-Link anfordern'}
               </button>
             </form>
           )}
 
           <p className="mt-5 text-[11px] text-gray-400 leading-relaxed text-center">
-            Kein Passwort nötig: Bestehende Rollen (Eigennutzung / Tester) werden automatisch erkannt, neue E-Mail-Adressen starten isoliert als Fremdnutzer (max. 3 aktive Reisen).
+            100 % passwortlos wie im RADAR-Lernsystem: Bestehende Rollen (Eigennutzung / Tester) werden automatisch erkannt, neue E-Mail-Adressen starten isoliert als Fremdnutzer (max. 3 aktive Reisen).
           </p>
         </div>
       </div>
