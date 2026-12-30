@@ -1,8 +1,10 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b/8.1e: Modulares Reiseplaner-Tool
 // Datei: src/travel/travelApi.js
-// Zweck: Zentraler Supabase-Daten-Layer gegen das 4-Tabellen-FORCE-RLS-Schema
-//        (travel_user_roles, travel_trips, travel_items, travel_trip_shares)
+// Zweck: Zentraler Supabase-Daten-Layer gegen das FORCE-RLS-Schema
+//        (travel_user_roles, travel_trips, travel_items, travel_trip_shares),
+//        inkl. Fähren-Kategorie, Karten-Koordinaten, KI-Ziel-Entdecker &
+//        lokalem Offline-Lesecache für unterwegs
 // =============================================================================
 
 import { supabase } from '../supabaseClient';
@@ -33,6 +35,7 @@ export const TRIP_STATUS_OPTIONS = [
 export const ITEM_CATEGORY_OPTIONS = [
   { value: 'flight', label: 'Flug', icon: '✈️' },
   { value: 'train', label: 'Zug / Bahn', icon: '🚆' },
+  { value: 'ferry', label: 'Fähre', icon: '⛴️' },
   { value: 'car_rental', label: 'Mietwagen', icon: '🚗' },
   { value: 'hotel', label: 'Hotel / Unterkunft', icon: '🏨' },
   { value: 'activity', label: 'Aktivität / Termin', icon: '📍' },
@@ -64,6 +67,12 @@ function formatDbError(error, fallbackMessage) {
     return 'Ungültige Eingabewerte (z. B. Enddatum liegt vor Startdatum oder negativer Betrag).';
   }
   return msg || fallbackMessage;
+}
+
+function toFiniteNumberOrNull(val) {
+  if (val === '' || val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
 }
 
 // Prüft, ob eine Rolle aktuell aktiv und nicht abgelaufen ist
@@ -294,6 +303,12 @@ export async function createTripItem(payload) {
     sort_order: Number.isFinite(Number(payload.sort_order)) ? Number(payload.sort_order) : 0,
     notes: payload.notes ? String(payload.notes).trim() : null,
     details_json: payload.details_json || {},
+    from_lat: toFiniteNumberOrNull(payload.from_lat),
+    from_lng: toFiniteNumberOrNull(payload.from_lng),
+    lat: toFiniteNumberOrNull(payload.lat),
+    lng: toFiniteNumberOrNull(payload.lng),
+    geo_label: payload.geo_label ? String(payload.geo_label).trim() : null,
+    ai_insights: payload.ai_insights || null,
   };
 
   const { data, error } = await supabase
@@ -330,6 +345,12 @@ export async function updateTripItem(itemId, updates) {
   if (updates.sort_order !== undefined) cleanUpdates.sort_order = Number(updates.sort_order) || 0;
   if (updates.notes !== undefined) cleanUpdates.notes = updates.notes ? String(updates.notes).trim() : null;
   if (updates.details_json !== undefined) cleanUpdates.details_json = updates.details_json || {};
+  if (updates.from_lat !== undefined) cleanUpdates.from_lat = toFiniteNumberOrNull(updates.from_lat);
+  if (updates.from_lng !== undefined) cleanUpdates.from_lng = toFiniteNumberOrNull(updates.from_lng);
+  if (updates.lat !== undefined) cleanUpdates.lat = toFiniteNumberOrNull(updates.lat);
+  if (updates.lng !== undefined) cleanUpdates.lng = toFiniteNumberOrNull(updates.lng);
+  if (updates.geo_label !== undefined) cleanUpdates.geo_label = updates.geo_label ? String(updates.geo_label).trim() : null;
+  if (updates.ai_insights !== undefined) cleanUpdates.ai_insights = updates.ai_insights || null;
 
   const { data, error } = await supabase
     .from('travel_items')
@@ -445,6 +466,7 @@ function normalizeCategory(raw) {
   const val = String(raw || '').toLowerCase().trim();
   if (['flight', 'flug', 'fluege', 'flights'].includes(val)) return 'flight';
   if (['train', 'zug', 'bahn', 'zuege', 'trains'].includes(val)) return 'train';
+  if (['ferry', 'faehre', 'fähre', 'ferries', 'ship', 'schiff', 'boat'].includes(val)) return 'ferry';
   if (['car_rental', 'car', 'mietwagen', 'rental_car', 'rental_cars'].includes(val)) return 'car_rental';
   if (['hotel', 'hotels', 'unterkunft', 'accommodation', 'stay'].includes(val)) return 'hotel';
   if (['activity', 'aktivitaet', 'aktivität', 'event', 'termin'].includes(val)) return 'activity';
@@ -502,6 +524,7 @@ export async function importTravelJsonToTrip(rawJson, existingTripId = null) {
     if (Array.isArray(parsed.bookings)) rawItems.push(...parsed.bookings);
     if (Array.isArray(parsed.flights)) rawItems.push(...parsed.flights.map((x) => ({ ...x, category: 'flight' })));
     if (Array.isArray(parsed.trains)) rawItems.push(...parsed.trains.map((x) => ({ ...x, category: 'train' })));
+    if (Array.isArray(parsed.ferries)) rawItems.push(...parsed.ferries.map((x) => ({ ...x, category: 'ferry' })));
     if (Array.isArray(parsed.rental_cars)) rawItems.push(...parsed.rental_cars.map((x) => ({ ...x, category: 'car_rental' })));
     if (Array.isArray(parsed.hotels)) rawItems.push(...parsed.hotels.map((x) => ({ ...x, category: 'hotel' })));
     if (Array.isArray(parsed.activities)) rawItems.push(...parsed.activities.map((x) => ({ ...x, category: 'activity' })));
@@ -535,9 +558,88 @@ export async function importTravelJsonToTrip(rawJson, existingTripId = null) {
       sort_order: i,
       notes: src.notes || src.notizen || src.description || null,
       details_json: src,
+      from_lat: src.from_lat,
+      from_lng: src.from_lng,
+      lat: src.lat,
+      lng: src.lng,
+      geo_label: src.geo_label || null,
+      ai_insights: src.ai_insights || null,
     });
     createdItems.push(created);
   }
 
   return { trip: targetTrip, importedCount: createdItems.length };
+}
+
+// =============================================================================
+// 6. STUFE 8.1e: KARTEN-GEOCODING, KI-ZIEL-ENTDECKER & OFFLINE-LESECACHE
+// =============================================================================
+
+export async function geocodeTripItems(tripId) {
+  if (!tripId) return { ok: true, checked: 0, updated: 0 };
+  const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+    body: { action: 'geocode_trip_items', trip_id: tripId },
+  });
+  if (error) {
+    throw new Error(error.message || 'Ortskoordinaten konnten nicht geladen werden.');
+  }
+  if (data?.error) {
+    throw new Error(data.error);
+  }
+  return data;
+}
+
+export async function exploreTravelDestination({
+  destination = '',
+  origin = '',
+  travel_date = '',
+  trip_destination = '',
+  lat = null,
+  lng = null,
+}) {
+  const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+    body: {
+      action: 'explore_destination',
+      destination,
+      origin,
+      travel_date,
+      trip_destination,
+      lat,
+      lng,
+    },
+  });
+  if (error) {
+    throw new Error(error.message || 'KI-Zielanalyse konnte nicht geladen werden.');
+  }
+  if (data?.error) {
+    throw new Error(data.error);
+  }
+  return data;
+}
+
+const OFFLINE_CACHE_PREFIX = 'sonar_travel_offline_v1_';
+
+export function saveTripOfflineCache(cacheKey, payload) {
+  if (!cacheKey || !payload) return;
+  try {
+    const wrapped = {
+      ...payload,
+      cached_at: new Date().toISOString(),
+    };
+    localStorage.setItem(`${OFFLINE_CACHE_PREFIX}${cacheKey}`, JSON.stringify(wrapped));
+  } catch {
+    // Speicherlimit oder Private-Mode still ignorieren
+  }
+}
+
+export function loadTripOfflineCache(cacheKey) {
+  if (!cacheKey) return null;
+  try {
+    const raw = localStorage.getItem(`${OFFLINE_CACHE_PREFIX}${cacheKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
 }
