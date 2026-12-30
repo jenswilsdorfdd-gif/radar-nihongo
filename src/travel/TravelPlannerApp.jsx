@@ -63,6 +63,7 @@ const EMPTY_ITEM_FORM = {
   cost_currency: 'EUR',
   booking_status: 'planned',
   notes: '',
+  is_locked: false,
 };
 
 const EMPTY_ROLE_FORM = {
@@ -225,6 +226,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [driveSource, setDriveSource] = useState(null);
   const [driveSyncing, setDriveSyncing] = useState(false);
   const [quickRefreshing, setQuickRefreshing] = useState(false);
+  const [syncProgressLabel, setSyncProgressLabel] = useState('');
+  const [lockingItemId, setLockingItemId] = useState(null);
 
   const showSuccess = useCallback((msg) => {
     setBannerError('');
@@ -500,40 +503,91 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
-  // --- DRIVE SYNC ---
-  const handleSyncDriveNow = async () => {
-    if (!isOwnerRole || !selectedTrip || !selectedDriveFolderId) return;
-    const folderObj = driveFolders.find((f) => f.id === selectedDriveFolderId);
-    setDriveSyncing(true);
-    try {
+  // --- DRIVE SYNC (INKL. AUTOMATISCHEM NACHZIEHEN BEI GROSSEN BELEG-ORDNERN) ---
+  const runDriveSyncWithAutoFollowUp = async ({
+    tripId,
+    folderId,
+    folderName,
+    autoSyncEnabled,
+  }) => {
+    const MAX_ROUNDS = 6;
+    let totalSyncedFiles = 0;
+    let totalUpserted = 0;
+    let totalEnriched = 0;
+    let maxSkippedLocked = 0;
+    let metaUpdated = false;
+
+    for (let round = 1; round <= MAX_ROUNDS; round++) {
       const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
         body: {
           action: 'sync_trip',
-          trip_id: selectedTrip.id,
-          drive_folder_id: selectedDriveFolderId,
-          drive_folder_name:
-            folderObj?.name || driveSource?.drive_folder_name || selectedDriveFolderId,
-          auto_sync_enabled: driveAutoSyncEnabled,
+          trip_id: tripId,
+          drive_folder_id: folderId,
+          drive_folder_name: folderName,
+          auto_sync_enabled: autoSyncEnabled,
         },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
+
+      const res = data?.result || {};
+      totalSyncedFiles += Number(res.synced_files || 0);
+      totalUpserted += Number(res.upserted_items || 0);
+      totalEnriched += Number(res.enriched_items || 0);
+      maxSkippedLocked = Math.max(maxSkippedLocked, Number(res.skipped_locked || 0));
+      if (res.trip_meta_update?.updated) metaUpdated = true;
+
+      const remaining = Number(res.remaining_docs || 0);
+      if (remaining > 0 && round < MAX_ROUNDS) {
+        setSyncProgressLabel(`Belege (${remaining})...`);
+        continue;
+      }
+      break;
+    }
+
+    setSyncProgressLabel('');
+    return {
+      totalSyncedFiles,
+      totalUpserted,
+      totalEnriched,
+      maxSkippedLocked,
+      metaUpdated,
+    };
+  };
+
+  const formatSyncSuccessMessage = (prefix, stats) => {
+    const parts = [`${stats.totalSyncedFiles} Dateien geprüft`];
+    if (stats.totalUpserted > 0) parts.push(`${stats.totalUpserted} Plan-Zeilen geladen`);
+    if (stats.totalEnriched > 0) parts.push(`${stats.totalEnriched} mit Belegen angereichert`);
+    if (stats.maxSkippedLocked > 0) parts.push(`🔒 ${stats.maxSkippedLocked} gesichert übersprungen`);
+    if (stats.metaUpdated) parts.push('Kopfdaten aktualisiert');
+    return `${prefix}: ${parts.join(' • ')}.`;
+  };
+
+  const handleSyncDriveNow = async () => {
+    if (!isOwnerRole || !selectedTrip || !selectedDriveFolderId) return;
+    const folderObj = driveFolders.find((f) => f.id === selectedDriveFolderId);
+    setDriveSyncing(true);
+    setSyncProgressLabel('');
+    try {
+      const stats = await runDriveSyncWithAutoFollowUp({
+        tripId: selectedTrip.id,
+        folderId: selectedDriveFolderId,
+        folderName:
+          folderObj?.name || driveSource?.drive_folder_name || selectedDriveFolderId,
+        autoSyncEnabled: driveAutoSyncEnabled,
+      });
       await Promise.all([
         loadTrips(),
         loadDriveSourceForTrip(selectedTrip.id),
         loadTripDetails(selectedTrip.id),
       ]);
-      const res = data?.result || {};
-      const metaHint = res.trip_meta_update?.updated ? ' (Reisedaten aktualisiert)' : '';
-      showSuccess(
-        `Drive-Sync erfolgreich: ${res.synced_files ?? 0} Dateien geprüft, ${
-          res.upserted_items ?? 0
-        } Bausteine aktualisiert${metaHint}.`
-      );
+      showSuccess(formatSyncSuccessMessage('Drive-Sync erfolgreich', stats));
     } catch (err) {
       showError(err?.message || 'Google-Drive-Sync fehlgeschlagen.');
       await loadDriveSourceForTrip(selectedTrip.id);
     } finally {
+      setSyncProgressLabel('');
       setDriveSyncing(false);
     }
   };
@@ -547,32 +601,22 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
 
     setQuickRefreshing(true);
+    setSyncProgressLabel('');
     try {
       if (isOwnerRole && driveSource?.drive_folder_id) {
-        const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
-          body: {
-            action: 'sync_trip',
-            trip_id: selectedTrip.id,
-            drive_folder_id: driveSource.drive_folder_id,
-            drive_folder_name: driveSource.drive_folder_name || driveSource.drive_folder_id,
-            auto_sync_enabled: driveSource.auto_sync_enabled !== false,
-          },
+        const stats = await runDriveSyncWithAutoFollowUp({
+          tripId: selectedTrip.id,
+          folderId: driveSource.drive_folder_id,
+          folderName: driveSource.drive_folder_name || driveSource.drive_folder_id,
+          autoSyncEnabled: driveSource.auto_sync_enabled !== false,
         });
-        if (error) throw error;
-        if (data?.error) throw new Error(data.error);
 
         await Promise.all([
           loadTrips(),
           loadDriveSourceForTrip(selectedTrip.id),
           loadTripDetails(selectedTrip.id),
         ]);
-        const res = data?.result || {};
-        const metaHint = res.trip_meta_update?.updated ? ' • Kopfdaten aktualisiert' : '';
-        showSuccess(
-          `Reise aktualisiert (Drive: ${res.synced_files ?? 0} Dateien geprüft, ${
-            res.upserted_items ?? 0
-          } Bausteine aktualisiert${metaHint}).`
-        );
+        showSuccess(formatSyncSuccessMessage('Reise aktualisiert', stats));
       } else {
         await Promise.all([loadTrips(), loadTripDetails(selectedTrip.id)]);
         showSuccess('Reisedaten wurden frisch geladen.');
@@ -583,6 +627,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         await loadDriveSourceForTrip(selectedTrip.id);
       }
     } finally {
+      setSyncProgressLabel('');
       setQuickRefreshing(false);
     }
   };
@@ -746,6 +791,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       cost_currency: item.cost_currency || selectedTrip?.currency || 'EUR',
       booking_status: item.booking_status || 'planned',
       notes: item.notes || '',
+      is_locked: Boolean(item.is_locked),
     });
     setItemModalOpen(true);
   };
@@ -759,17 +805,35 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
     setItemSaving(true);
     try {
+      let targetId = editingItemId;
       if (editingItemId) {
         await updateTripItem(editingItemId, itemForm);
-        showSuccess('Baustein aktualisiert.');
       } else {
         const created = await createTripItem({
           ...itemForm,
           trip_id: selectedTrip.id,
         });
-        setSelectedItemId(created?.id || null);
-        showSuccess('Baustein hinzugefügt.');
+        targetId = created?.id || null;
+        setSelectedItemId(targetId);
       }
+
+      if (targetId) {
+        const { error: lockErr } = await supabase
+          .from('travel_items')
+          .update({ is_locked: Boolean(itemForm.is_locked) })
+          .eq('id', targetId);
+        if (lockErr) throw lockErr;
+      }
+
+      showSuccess(
+        editingItemId
+          ? itemForm.is_locked
+            ? 'Baustein aktualisiert & gesichert (🔒 Sync-Schutz aktiv).'
+            : 'Baustein aktualisiert.'
+          : itemForm.is_locked
+          ? 'Baustein hinzugefügt & gesichert (🔒 Sync-Schutz aktiv).'
+          : 'Baustein hinzugefügt.'
+      );
       setItemModalOpen(false);
       await loadTripDetails(selectedTrip.id);
     } catch (err) {
@@ -779,7 +843,50 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
+  // --- BUCHUNG SICHERN / ENTSPERREN (is_locked SYNC-SCHUTZ) ---
+  const handleToggleLockItem = async (item) => {
+    if (!item?.id || !canEditSelectedTrip || lockingItemId) return;
+    if (isOffline) {
+      showError('Offline-Modus aktiv – Sperrstatus kann erst mit Internetverbindung geändert werden.');
+      return;
+    }
+
+    const nextLocked = !item.is_locked;
+    setLockingItemId(item.id);
+    try {
+      const { error } = await supabase
+        .from('travel_items')
+        .update({ is_locked: nextLocked })
+        .eq('id', item.id);
+      if (error) throw error;
+
+      setItems((prev) => {
+        const updated = prev.map((it) =>
+          it.id === item.id ? { ...it, is_locked: nextLocked } : it
+        );
+        if (selectedTrip?.id) {
+          saveTripOfflineCache(`trip_${selectedTrip.id}`, { items: updated });
+        }
+        return updated;
+      });
+
+      showSuccess(
+        nextLocked
+          ? `🔒 „${item.title}“ gesichert – wird beim Google-Drive-Sync nicht mehr überschrieben.`
+          : `🔓 „${item.title}“ entsperrt – kann wieder aus Google Drive aktualisiert werden.`
+      );
+    } catch (err) {
+      showError(err?.message || 'Sperrstatus konnte nicht gespeichert werden.');
+    } finally {
+      setLockingItemId(null);
+    }
+  };
+
   const handleDeleteItem = async (item) => {
+    if (item?.is_locked) {
+      showError('Diese Buchung ist gesichert (🔒). Bitte zuerst entsperren, um sie zu löschen.');
+      return;
+    }
     if (!window.confirm(`Baustein „${item.title}“ wirklich löschen?`)) return;
     try {
       await deleteTripItem(item.id);
@@ -1034,7 +1141,9 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   ↻
                 </span>
                 <span className="hidden sm:inline">
-                  {quickRefreshing || driveSyncing ? 'Lädt...' : 'Aktualisieren'}
+                  {quickRefreshing || driveSyncing
+                    ? syncProgressLabel || 'Lädt...'
+                    : 'Aktualisieren'}
                 </span>
               </button>
             )}
@@ -1137,6 +1246,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             isReadOnlyGuest={false}
             onEditItem={openEditItemModal}
             onDeleteItem={handleDeleteItem}
+            onToggleLockItem={handleToggleLockItem}
+            lockingItemId={lockingItemId}
             onExplorePoint={(ctx) => {
               setExploreContext(ctx);
               setExploreOpen(true);
@@ -1616,6 +1727,21 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   className="w-full px-3 py-2 rounded-xl bg-gray-950 border border-gray-700 text-sm text-white"
                 />
               </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-gray-950 border border-amber-500/30 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(itemForm.is_locked)}
+                  onChange={(e) =>
+                    setItemForm({ ...itemForm, is_locked: e.target.checked })
+                  }
+                  className="mt-0.5 rounded border-gray-600 bg-gray-900 text-amber-500 focus:ring-amber-500"
+                />
+                <span className="text-xs text-gray-200 leading-snug">
+                  <strong className="text-amber-200">🔒 Buchung sichern (Sync-Schutz):</strong>{' '}
+                  Geprüfte Daten einfrieren – wird beim nächsten Google-Drive-Sync übersprungen und nicht überschrieben.
+                </span>
+              </label>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
