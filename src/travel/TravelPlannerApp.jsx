@@ -1066,26 +1066,26 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   ];
 
   return (
-    <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col pb-20 sm:pb-6">
-      {/* SCHLANKER MOBILE-FIRST HEADER (OHNE TECHNIK-BALLAST) */}
-      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-3.5 sm:px-6 py-2.5">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-gray-950 text-gray-100 font-sans flex flex-col pb-20 sm:pb-6">
+      {/* SCHLANKER MOBILE-FIRST HEADER (OPTIMIERT AB 320–360 PX / SAMSUNG S22) */}
+      <header className="sticky top-0 z-30 w-full max-w-full bg-gray-900/95 backdrop-blur border-b border-gray-800 px-2.5 sm:px-6 py-2 sm:py-2.5">
+        <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-2.5 min-w-0 text-left group"
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 text-left group"
           >
-            <div className="w-9 h-9 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-lg shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-base sm:text-lg shrink-0">
               🧭
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h1 className="text-sm sm:text-base font-extrabold text-white truncate max-w-[180px] sm:max-w-[300px]">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <h1 className="text-xs sm:text-base font-extrabold text-white truncate min-w-0">
                   {selectedTrip ? selectedTrip.title : 'SONAR Reiseplaner'}
                 </h1>
-                <span className="text-[10px] text-gray-400 group-hover:text-emerald-300">▾</span>
+                <span className="shrink-0 text-[10px] text-gray-400 group-hover:text-emerald-300">▾</span>
               </div>
-              <p className="text-[11px] text-gray-400 truncate">
+              <p className="text-[10px] sm:text-[11px] text-gray-400 truncate">
                 {selectedTrip
                   ? `${formatDateRange(selectedTrip.start_date, selectedTrip.end_date)}${
                       Object.keys(tripTotals).length > 0
@@ -1100,7 +1100,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
           </button>
 
           {/* DESKTOP-TABS */}
-          <nav className="hidden sm:flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800">
+          <nav className="hidden sm:flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800 shrink-0">
             {navTabs.map((t) => (
               <button
                 key={t.id}
@@ -1119,7 +1119,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
           </nav>
 
           {/* RECHTE KURZAKTIONEN */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {selectedTrip && (
               <button
                 type="button"
@@ -1131,7 +1131,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                     : 'Reisedaten jetzt aktualisieren'
                 }
                 aria-label="Reisedaten jetzt aktualisieren"
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 disabled:opacity-50 border border-cyan-500/40 text-xs font-bold text-cyan-200 flex items-center gap-1.5 transition-colors"
+                className="px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 disabled:opacity-50 border border-cyan-500/40 text-xs font-bold text-cyan-200 flex items-center gap-1.5 transition-colors"
               >
                 <span
                   className={`inline-block ${
@@ -1152,7 +1152,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 type="button"
                 onClick={openCreateItemModal}
                 title="Baustein manuell hinzufügen"
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow"
+                className="px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow"
               >
                 + <span className="hidden sm:inline">Baustein</span>
               </button>
@@ -1161,7 +1161,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Menü & Technik öffnen"
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-bold text-gray-200 flex items-center gap-1.5"
+              className="px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-bold text-gray-200 flex items-center gap-1.5"
             >
               <span>☰</span>
               <span className="hidden sm:inline">Menü</span>
@@ -1172,26 +1172,26 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
       {/* STATUS-BANNER */}
       {(bannerError || bannerSuccess) && (
-        <div className="max-w-5xl w-full mx-auto px-3.5 sm:px-6 pt-3">
+        <div className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-3">
           {bannerError && (
-            <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-center justify-between gap-3">
-              <span>⚠️ {bannerError}</span>
+            <div className="p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-red-500/15 border border-red-500/40 text-red-200 text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
+              <span className="min-w-0 break-words">⚠️ {bannerError}</span>
               <button
                 type="button"
                 onClick={() => setBannerError('')}
-                className="text-red-300 hover:text-white font-bold"
+                className="shrink-0 text-red-300 hover:text-white font-bold"
               >
                 ✕
               </button>
             </div>
           )}
           {bannerSuccess && (
-            <div className="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs flex items-center justify-between gap-3">
-              <span>✅ {bannerSuccess}</span>
+            <div className="p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
+              <span className="min-w-0 break-words">✅ {bannerSuccess}</span>
               <button
                 type="button"
                 onClick={() => setBannerSuccess('')}
-                className="text-emerald-300 hover:text-white font-bold"
+                className="shrink-0 text-emerald-300 hover:text-white font-bold"
               >
                 ✕
               </button>
@@ -1200,8 +1200,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         </div>
       )}
 
-      {/* HAUPTBEREICH: RUHIGES KARTEN- & FOKUS-DASHBOARD */}
-      <main className="max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 flex-1">
+      {/* HAUPTBEREICH: RUHIGES FOKUS-DASHBOARD */}
+      <main className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 py-3 sm:py-4 flex-1">
         {tripsLoading ? (
           <div className="p-10 rounded-3xl bg-gray-900 border border-gray-800 text-center text-sm text-gray-400">
             Reiseplan wird geladen...
@@ -1263,21 +1263,21 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         )}
       </main>
 
-      {/* MOBILE BOTTOM-NAVIGATION (DAUMENFREUNDLICH) */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-2 py-1.5 grid grid-cols-4 gap-1">
+      {/* MOBILE BOTTOM-NAVIGATION (DAUMENFREUNDLICH AB 320 PX) */}
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 w-full max-w-[100vw] z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-1.5 py-1.5 grid grid-cols-4 gap-1">
         {navTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setActiveView(t.id)}
-            className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+            className={`min-w-0 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
               activeView === t.id
                 ? 'bg-emerald-600/20 text-emerald-300'
                 : 'text-gray-400'
             }`}
           >
-            <span className="text-base leading-none">{t.icon}</span>
-            <span>{t.label}</span>
+            <span className="text-sm leading-none">{t.icon}</span>
+            <span className="truncate max-w-full px-0.5">{t.label}</span>
           </button>
         ))}
         <button
@@ -1290,22 +1290,22 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             setExploreContext({});
             setExploreOpen(true);
           }}
-          className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+          className={`min-w-0 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
             exploreOpen ? 'bg-cyan-600/20 text-cyan-300' : 'text-gray-400'
           }`}
         >
-          <span className="text-base leading-none">✨</span>
-          <span>Erkunden</span>
+          <span className="text-sm leading-none">✨</span>
+          <span className="truncate max-w-full px-0.5">Erkunden</span>
         </button>
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+          className={`min-w-0 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
             settingsOpen ? 'bg-cyan-600/20 text-cyan-300' : 'text-gray-400'
           }`}
         >
-          <span className="text-base leading-none">☰</span>
-          <span>Menü</span>
+          <span className="text-sm leading-none">☰</span>
+          <span className="truncate max-w-full px-0.5">Menü</span>
         </button>
       </nav>
 
@@ -2096,24 +2096,24 @@ function SharedTripGuestView({ shareToken }) {
   ];
 
   return (
-    <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col pb-20 sm:pb-6">
-      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-3.5 sm:px-6 py-2.5">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-lg shrink-0">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-gray-950 text-gray-100 font-sans flex flex-col pb-20 sm:pb-6">
+      <header className="sticky top-0 z-30 w-full max-w-full bg-gray-900/95 backdrop-blur border-b border-gray-800 px-2.5 sm:px-6 py-2 sm:py-2.5">
+        <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-base sm:text-lg shrink-0">
               🧭
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h1 className="text-sm sm:text-base font-extrabold text-white truncate max-w-[170px] sm:max-w-[280px]">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h1 className="text-xs sm:text-base font-extrabold text-white truncate min-w-0">
                   {trip ? trip.title : 'SONAR Reiseplaner'}
                 </h1>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-200 border-cyan-500/40">
+                <span className="shrink-0 text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-200 border-cyan-500/40">
                   {guestLabel}
                 </span>
               </div>
               {trip && (
-                <p className="text-[11px] text-gray-400 truncate">
+                <p className="text-[10px] sm:text-[11px] text-gray-400 truncate">
                   {formatDateRange(trip.start_date, trip.end_date)}
                   {Object.keys(totals).length > 0
                     ? ` • ${Object.entries(totals)
@@ -2125,7 +2125,7 @@ function SharedTripGuestView({ shareToken }) {
             </div>
           </div>
 
-          <nav className="hidden sm:flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800">
+          <nav className="hidden sm:flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800 shrink-0">
             {navTabs.map((t) => (
               <button
                 key={t.id}
@@ -2147,23 +2147,24 @@ function SharedTripGuestView({ shareToken }) {
             type="button"
             onClick={loadSharedTrip}
             disabled={loading}
-            className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 shrink-0"
+            aria-label="Reisedaten neu laden"
+            className="px-2.5 sm:px-3 py-1.5 rounded-lg sm:rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 shrink-0"
           >
             {loading ? '...' : '↻'}
           </button>
         </div>
       </header>
 
-      <main className="max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 flex-1">
+      <main className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 py-3 sm:py-4 flex-1">
         {loading && !trip ? (
-          <div className="p-10 rounded-3xl bg-gray-900 border border-gray-800 text-center text-sm text-gray-400">
+          <div className="p-8 sm:p-10 rounded-2xl sm:rounded-3xl bg-gray-900 border border-gray-800 text-center text-xs sm:text-sm text-gray-400">
             Reiseplan wird geladen...
           </div>
         ) : errorMsg && !trip ? (
-          <div className="p-8 rounded-3xl bg-gray-900 border border-red-500/40 text-center space-y-3">
+          <div className="p-6 sm:p-8 rounded-2xl sm:rounded-3xl bg-gray-900 border border-red-500/40 text-center space-y-2.5">
             <div className="text-3xl">🔒</div>
-            <h2 className="text-base font-bold text-white">Reiselink nicht verfügbar</h2>
-            <p className="text-xs text-red-200">{errorMsg}</p>
+            <h2 className="text-sm sm:text-base font-bold text-white">Reiselink nicht verfügbar</h2>
+            <p className="text-xs text-red-200 break-words">{errorMsg}</p>
           </div>
         ) : (
           <TravelMapDashboard
@@ -2183,20 +2184,20 @@ function SharedTripGuestView({ shareToken }) {
       </main>
 
       {/* MOBILE BOTTOM-NAV FÜR GÄSTE (2 TABS, OHNE TECHNIK-MENÜ) */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-2 py-1.5 grid grid-cols-2 gap-1">
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 w-full max-w-[100vw] z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-1.5 py-1.5 grid grid-cols-2 gap-1">
         {navTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setActiveView(t.id)}
-            className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+            className={`min-w-0 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
               activeView === t.id
                 ? 'bg-emerald-600/20 text-emerald-300'
                 : 'text-gray-400'
             }`}
           >
-            <span className="text-base leading-none">{t.icon}</span>
-            <span>{t.label}</span>
+            <span className="text-sm leading-none">{t.icon}</span>
+            <span className="truncate max-w-full px-1">{t.label}</span>
           </button>
         ))}
       </nav>
