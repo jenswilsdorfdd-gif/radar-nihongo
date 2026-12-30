@@ -1,28 +1,15 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1e: Interaktives Mobile-Karten-Dashboard
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1e: Mobile-First Reise-Dashboard
 // Datei: src/travel/TravelMapDashboard.jsx
-// Zweck: Interaktive Leaflet-/OpenStreetMap-Routenkarte, Schnellfilter-Pills
-//        (Flüge, Züge, Fähren, Hotels, Aktivitäten), Stressfrei-Fokus-Ansicht
-//        mit 1-Klick-Kopieren der Buchungsnummer sowie Antippen der Karte für
-//        neue KI-Zwischenziele (100 % mobile-first & read-only-fähig für Gäste)
+// Zweck: Kartenfreies, stressfreies Mobile-Dashboard mit Schnellfilter-Pills
+//        (Flüge, Züge, Fähren, Hotels, Mietwagen, Ziele), Fokus-Detailkarte
+//        mit 1-Klick-Kopieren der Buchungsnummer, Google-Maps-Direktlink,
+//        Offline-Status-Anzeige & direktem Einstieg in den KI-Ziel-Entdecker
+//        (100 % read-only-fähig für Alexanders ?share=-Ansicht)
 // =============================================================================
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import React, { useMemo, useState } from 'react';
 import { ITEM_CATEGORY_OPTIONS, BOOKING_STATUS_OPTIONS } from './travelApi';
-
-const CATEGORY_COLORS = {
-  flight: '#38bdf8',     // sky-400
-  train: '#34d399',      // emerald-400
-  ferry: '#22d3ee',      // cyan-400
-  car_rental: '#fbbf24', // amber-400
-  hotel: '#a78bfa',      // violet-400
-  activity: '#fb7185',   // rose-400
-  expense: '#94a3b8',    // slate-400
-  note: '#94a3b8',
-  other: '#94a3b8',
-};
 
 const QUICK_FILTERS = [
   { value: 'all', label: 'Alle', icon: '🧭' },
@@ -68,7 +55,14 @@ function formatMoney(amount, currency = 'EUR') {
 }
 
 function buildGoogleMapsLink(item) {
-  if (Number.isFinite(Number(item?.lat)) && Number.isFinite(Number(item?.lng))) {
+  if (
+    item?.lat !== null &&
+    item?.lat !== undefined &&
+    item?.lng !== null &&
+    item?.lng !== undefined &&
+    Number.isFinite(Number(item.lat)) &&
+    Number.isFinite(Number(item.lng))
+  ) {
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
       `${item.lat},${item.lng}`
     )}`;
@@ -78,16 +72,7 @@ function buildGoogleMapsLink(item) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 }
 
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 export default function TravelMapDashboard({
-  trip,
   items = [],
   activeCategory = 'all',
   onCategoryChange,
@@ -99,27 +84,11 @@ export default function TravelMapDashboard({
   onDeleteItem,
   onExplorePoint,
   onOpenExploreSearch,
-  onGeocodeMissing,
-  geocodingBusy = false,
   isOffline = false,
   offlineCachedAt = null,
-  mode = 'map', // 'map' | 'stops' | 'tickets'
+  mode = 'stops', // 'stops' | 'tickets'
 }) {
-  const mapContainerRef = useRef(null);
-  const mapInstanceRef = useRef(null);
-  const layerGroupRef = useRef(null);
-  const [mapTapExploreMode, setMapTapExploreMode] = useState(false);
   const [copiedRefId, setCopiedRefId] = useState(null);
-
-  const mapTapModeRef = useRef(mapTapExploreMode);
-  useEffect(() => {
-    mapTapModeRef.current = mapTapExploreMode;
-  }, [mapTapExploreMode]);
-
-  const onExplorePointRef = useRef(onExplorePoint);
-  useEffect(() => {
-    onExplorePointRef.current = onExplorePoint;
-  }, [onExplorePoint]);
 
   const filteredItems = useMemo(() => {
     let base = Array.isArray(items) ? items : [];
@@ -141,17 +110,6 @@ export default function TravelMapDashboard({
     [items, selectedItemId]
   );
 
-  const missingCoordsCount = useMemo(
-    () =>
-      (items || []).filter(
-        (it) =>
-          it.booking_status !== 'cancelled' &&
-          (it.lat === null || it.lat === undefined || it.lng === null || it.lng === undefined) &&
-          (it.location_to || it.location_from || it.title)
-      ).length,
-    [items]
-  );
-
   const categoryCounts = useMemo(() => {
     const counts = { all: (items || []).length };
     for (const it of items || []) {
@@ -160,181 +118,6 @@ export default function TravelMapDashboard({
     }
     return counts;
   }, [items]);
-
-  // Leaflet-Karte initialisieren (nur wenn Karten-Modus aktiv)
-  useEffect(() => {
-    if (mode !== 'map' || !mapContainerRef.current) return undefined;
-    if (mapInstanceRef.current) return undefined;
-
-    const map = L.map(mapContainerRef.current, {
-      center: [35.6762, 139.6503], // Fallback Tokio / wird sofort per fitBounds angepasst
-      zoom: 5,
-      zoomControl: false,
-      attributionControl: true,
-    });
-
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 18,
-      attribution: '&copy; OpenStreetMap',
-    }).addTo(map);
-
-    const group = L.layerGroup().addTo(map);
-    mapInstanceRef.current = map;
-    layerGroupRef.current = group;
-
-    map.on('click', (e) => {
-      if (!mapTapModeRef.current || !onExplorePointRef.current) return;
-      const { lat, lng } = e.latlng || {};
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        setMapTapExploreMode(false);
-        onExplorePointRef.current({ lat, lng });
-      }
-    });
-
-    // Resize-Absicherung auf Mobilgeräten
-    const timer = setTimeout(() => {
-      try {
-        map.invalidateSize();
-      } catch {
-        // ignorieren
-      }
-    }, 200);
-
-    return () => {
-      clearTimeout(timer);
-      try {
-        map.remove();
-      } catch {
-        // ignorieren
-      }
-      mapInstanceRef.current = null;
-      layerGroupRef.current = null;
-    };
-  }, [mode]);
-
-  // Marker & Routenlinien auf der Karte aktualisieren
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    const group = layerGroupRef.current;
-    if (!map || !group || mode !== 'map') return;
-
-    group.clearLayers();
-
-    const geoItems = filteredItems.filter(
-      (it) =>
-        it.lat !== null &&
-        it.lat !== undefined &&
-        it.lng !== null &&
-        it.lng !== undefined &&
-        Number.isFinite(Number(it.lat)) &&
-        Number.isFinite(Number(it.lng))
-    );
-
-    const boundsPoints = [];
-    const sequentialCoords = [];
-
-    geoItems.forEach((item, index) => {
-      const lat = Number(item.lat);
-      const lng = Number(item.lng);
-      const isSelected = item.id === selectedItemId;
-      const color = CATEGORY_COLORS[item.category] || '#34d399';
-      const catMeta = ITEM_CATEGORY_OPTIONS.find((c) => c.value === item.category) || {
-        icon: '📍',
-        label: item.category,
-      };
-
-      boundsPoints.push([lat, lng]);
-      if (item.booking_status !== 'cancelled') {
-        sequentialCoords.push([lat, lng]);
-      }
-
-      // Falls Start- und Zielkoordinaten vorhanden sind: eigene Strecke zeichnen
-      if (
-        item.from_lat !== null &&
-        item.from_lat !== undefined &&
-        item.from_lng !== null &&
-        item.from_lng !== undefined &&
-        Number.isFinite(Number(item.from_lat)) &&
-        Number.isFinite(Number(item.from_lng))
-      ) {
-        const fromPt = [Number(item.from_lat), Number(item.from_lng)];
-        boundsPoints.push(fromPt);
-        const isAirOrSea = item.category === 'flight' || item.category === 'ferry';
-        L.polyline([fromPt, [lat, lng]], {
-          color,
-          weight: isSelected ? 4 : 2.5,
-          opacity: isSelected ? 0.95 : 0.7,
-          dashArray: isAirOrSea ? '7 7' : undefined,
-        }).addTo(group);
-
-        L.circleMarker(fromPt, {
-          radius: 4,
-          color,
-          fillColor: '#0f172a',
-          fillOpacity: 1,
-          weight: 2,
-        }).addTo(group);
-      }
-
-      const pinHtml = `
-        <div style="
-          display:flex;
-          align-items:center;
-          justify-content:center;
-          width:${isSelected ? '36px' : '30px'};
-          height:${isSelected ? '36px' : '30px'};
-          border-radius:9999px;
-          background:${isSelected ? '#10b981' : '#0f172a'};
-          border:${isSelected ? '3px solid #ffffff' : `2.5px solid ${color}`};
-          color:#ffffff;
-          font-weight:800;
-          font-size:${isSelected ? '13px' : '11px'};
-          box-shadow:0 4px 12px rgba(0,0,0,0.45);
-          cursor:pointer;
-        ">${index + 1}</div>
-      `;
-
-      const icon = L.divIcon({
-        html: pinHtml,
-        className: 'sonar-travel-pin',
-        iconSize: isSelected ? [36, 36] : [30, 30],
-        iconAnchor: isSelected ? [18, 18] : [15, 15],
-      });
-
-      const marker = L.marker([lat, lng], { icon }).addTo(group);
-      marker.bindTooltip(
-        `${catMeta.icon} ${escapeHtml(item.title)}${
-          item.booking_ref ? ` (${escapeHtml(item.booking_ref)})` : ''
-        }`,
-        { direction: 'top', offset: [0, -14] }
-      );
-      marker.on('click', () => {
-        if (onSelectItem) onSelectItem(item);
-      });
-    });
-
-    // Verbindende Gesamt-Routenlinie zwischen den chronologischen Etappen
-    if (sequentialCoords.length >= 2) {
-      L.polyline(sequentialCoords, {
-        color: '#10b981',
-        weight: 2,
-        opacity: 0.45,
-        dashArray: '4 6',
-      }).addTo(group);
-    }
-
-    if (selectedItem && Number.isFinite(Number(selectedItem.lat)) && Number.isFinite(Number(selectedItem.lng))) {
-      map.flyTo([Number(selectedItem.lat), Number(selectedItem.lng)], Math.max(map.getZoom(), 9), {
-        duration: 0.6,
-      });
-    } else if (boundsPoints.length === 1) {
-      map.setView(boundsPoints[0], 10);
-    } else if (boundsPoints.length > 1) {
-      map.fitBounds(L.latLngBounds(boundsPoints), { padding: [36, 36], maxZoom: 12 });
-    }
-  }, [filteredItems, selectedItemId, selectedItem, mode, onSelectItem]);
 
   const handleCopyBookingRef = async (item) => {
     if (!item?.booking_ref) return;
@@ -373,104 +156,49 @@ export default function TravelMapDashboard({
         </div>
       )}
 
-      {/* SCHNELLFILTER-PILLS (DAUMENFREUNDLICH) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 no-scrollbar">
-        {QUICK_FILTERS.map((f) => {
-          const count = categoryCounts[f.value] || 0;
-          const isActive = activeCategory === f.value;
-          return (
-            <button
-              key={f.value}
-              type="button"
-              onClick={() => onCategoryChange && onCategoryChange(f.value)}
-              className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
-                isActive
-                  ? 'bg-emerald-600 border-emerald-500 text-white shadow'
-                  : 'bg-gray-900 border-gray-800 text-gray-300 hover:border-gray-700'
-              }`}
-            >
-              <span>{f.icon}</span>
-              <span>{f.label}</span>
-              {count > 0 && (
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                    isActive ? 'bg-black/25 text-white' : 'bg-gray-800 text-gray-400'
-                  }`}
-                >
-                  {count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* INTERAKTIVE ROUTENKARTE (NUR IM KARTEN-MODUS) */}
-      {mode === 'map' && (
-        <div className="relative rounded-3xl overflow-hidden border border-gray-800 bg-gray-900 shadow-xl">
-          <div
-            ref={mapContainerRef}
-            className={`w-full h-[300px] sm:h-[390px] z-0 ${
-              mapTapExploreMode ? 'cursor-crosshair' : ''
-            }`}
-          />
-
-          {/* OVERLAY-AKTIONEN OBEN AUF DER KARTE */}
-          <div className="absolute top-3 left-3 right-3 z-[400] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-            <div className="flex items-center gap-1.5 flex-wrap pointer-events-auto">
-              {!isReadOnlyGuest && canEdit && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setMapTapExploreMode((v) => !v)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shadow-lg border backdrop-blur transition-all ${
-                      mapTapExploreMode
-                        ? 'bg-amber-500 text-gray-950 border-amber-300 animate-pulse'
-                        : 'bg-gray-950/90 text-emerald-200 border-emerald-500/40 hover:bg-gray-900'
+      {/* SCHNELLFILTER-PILLS + KI-ZIEL-ENTDECKER */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 no-scrollbar">
+          {QUICK_FILTERS.map((f) => {
+            const count = categoryCounts[f.value] || 0;
+            const isActive = activeCategory === f.value;
+            return (
+              <button
+                key={f.value}
+                type="button"
+                onClick={() => onCategoryChange && onCategoryChange(f.value)}
+                className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                  isActive
+                    ? 'bg-emerald-600 border-emerald-500 text-white shadow'
+                    : 'bg-gray-900 border-gray-800 text-gray-300 hover:border-gray-700'
+                }`}
+              >
+                <span>{f.icon}</span>
+                <span>{f.label}</span>
+                {count > 0 && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                      isActive ? 'bg-black/25 text-white' : 'bg-gray-800 text-gray-400'
                     }`}
                   >
-                    {mapTapExploreMode
-                      ? '👆 Jetzt auf Ziel tippen (Abbrechen)'
-                      : '📍 Auf Karte tippen'}
-                  </button>
-
-                  {onOpenExploreSearch && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMapTapExploreMode(false);
-                        onOpenExploreSearch();
-                      }}
-                      className="px-3 py-1.5 rounded-xl text-xs font-bold shadow-lg bg-cyan-600/95 hover:bg-cyan-500 text-white border border-cyan-400/40 backdrop-blur transition-all"
-                    >
-                      ✨ Ziel & Anreise erkunden
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-
-            {!isReadOnlyGuest && canEdit && missingCoordsCount > 0 && onGeocodeMissing && (
-              <button
-                type="button"
-                onClick={onGeocodeMissing}
-                disabled={geocodingBusy}
-                className="pointer-events-auto px-3 py-1.5 rounded-xl text-[11px] font-bold shadow-lg bg-gray-950/90 hover:bg-gray-900 disabled:opacity-60 text-amber-200 border border-amber-500/40 backdrop-blur"
-              >
-                {geocodingBusy
-                  ? 'Verorte Ziele...'
-                  : `🗺️ ${missingCoordsCount} Orte auf Karte setzen`}
+                    {count}
+                  </span>
+                )}
               </button>
-            )}
-          </div>
-
-          {mapTapExploreMode && (
-            <div className="absolute bottom-3 left-3 right-14 z-[400] px-3 py-2 rounded-xl bg-amber-500/95 text-gray-950 text-xs font-bold shadow-lg">
-              Tippe irgendwo auf die Karte – die KI prüft sofort Zug, Flug, Fähre & Highlights.
-            </div>
-          )}
+            );
+          })}
         </div>
-      )}
+
+        {!isReadOnlyGuest && canEdit && onOpenExploreSearch && (
+          <button
+            type="button"
+            onClick={onOpenExploreSearch}
+            className="shrink-0 px-3.5 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-xs font-bold text-cyan-200 transition-colors text-center"
+          >
+            ✨ Ziel & Anreise erkunden
+          </button>
+        )}
+      </div>
 
       {/* STRESSFREI-FOKUS-DETAIL-ANSICHT (NUR FÜR DAS EINE AUSGEWÄHLTE ZIEL / VERKEHRSMITTEL) */}
       {selectedItem && (
@@ -607,7 +335,7 @@ export default function TravelMapDashboard({
                   rel="noopener noreferrer"
                   className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-bold text-gray-100"
                 >
-                  🗺️ Google Maps
+                  🗺️ In Google Maps öffnen
                 </a>
               )}
 
