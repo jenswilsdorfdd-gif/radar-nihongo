@@ -1,7 +1,7 @@
 // =============================================================================
 // SONAR_RADAR (radar-nihongo) – Stufe 8.1b: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelAuthGate.jsx
-// Zweck: Eigenständiges Auth-, Self-Signup- & 3-Rollen-Gate für /reiseplaner
+// Zweck: Passwortloses E-Mail-OTP-Auth-, Self-Signup- & 3-Rollen-Gate für /reiseplaner
 // =============================================================================
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -13,9 +13,9 @@ import {
 } from './travelApi';
 
 export default function TravelAuthGate({ session, onExitTravel, children }) {
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'signup'
+  const [step, setStep] = useState('email'); // 'email' | 'code'
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authInfo, setAuthInfo] = useState('');
@@ -52,45 +52,67 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
     }
   }, [session?.user?.id, loadOrRegisterRole]);
 
-  const handleAuthSubmit = async (e) => {
-    e.preventDefault();
+  // Schritt 1: Einmal-Code (OTP) an E-Mail senden (ohne Passwort)
+  const handleSendOtp = async (e) => {
+    if (e) e.preventDefault();
     setAuthError('');
     setAuthInfo('');
 
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !password) {
-      setAuthError('Bitte E-Mail-Adresse und Passwort eingeben.');
-      return;
-    }
-    if (authMode === 'signup' && password.length < 6) {
-      setAuthError('Das Passwort muss mindestens 6 Zeichen lang sein.');
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setAuthError('Bitte eine gültige E-Mail-Adresse eingeben.');
       return;
     }
 
     setAuthLoading(true);
     try {
-      if (authMode === 'login') {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password,
-        });
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase.auth.signUp({
-          email: cleanEmail,
-          password,
-        });
-        if (error) throw error;
+      const { error } = await supabase.auth.signInWithOtp({
+        email: cleanEmail,
+        options: {
+          shouldCreateUser: true,
+        },
+      });
+      if (error) throw error;
 
-        if (!data?.session) {
-          setAuthInfo(
-            'Registrierung erfolgreich! Bitte bestätige kurz deine E-Mail-Adresse über den Link im Postfach und melde dich danach hier an.'
-          );
-          setAuthMode('login');
-        }
-      }
+      setStep('code');
+      setOtpCode('');
+      setAuthInfo(
+        `Wir haben einen Einmal-Code an ${cleanEmail} gesendet. Bitte gib den Code aus der E-Mail hier ein (alternativ funktioniert auch der enthaltene Anmelde-Link).`
+      );
     } catch (err) {
-      setAuthError(err.message || 'Anmeldung fehlgeschlagen.');
+      setAuthError(err.message || 'Einmal-Code konnte nicht gesendet werden.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  // Schritt 2: Einmal-Code verifizieren
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthInfo('');
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanToken = otpCode.replace(/\s+/g, '').trim();
+
+    if (!cleanToken || cleanToken.length < 6) {
+      setAuthError('Bitte den vollständigen Code aus deiner E-Mail eingeben.');
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const { error } = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: cleanToken,
+        type: 'email',
+      });
+      if (error) throw error;
+      // Session-Wechsel wird automatisch über App.jsx (onAuthStateChange) übernommen
+    } catch (err) {
+      setAuthError(
+        err.message || 'Der Code ist ungültig oder abgelaufen. Bitte fordere einen neuen Code an.'
+      );
     } finally {
       setAuthLoading(false);
     }
@@ -100,10 +122,12 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
     await supabase.auth.signOut();
     setRoleRow(null);
     setRoleError('');
+    setStep('email');
+    setOtpCode('');
   };
 
   // ---------------------------------------------------------------------------
-  // 1. Nicht eingeloggt -> Login / Self-Signup-Screen für /reiseplaner
+  // 1. Nicht eingeloggt -> Passwortloser E-Mail-OTP-Login für /reiseplaner
   // ---------------------------------------------------------------------------
   if (!session?.user) {
     return (
@@ -119,7 +143,7 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
                   SONAR Reiseplaner
                 </h1>
                 <p className="text-xs text-gray-400">
-                  Modulares RADAR-Reise-Tool
+                  Passwortloser Zugang per E-Mail-Code
                 </p>
               </div>
             </div>
@@ -135,37 +159,6 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 bg-gray-950 p-1 rounded-xl border border-gray-800 mb-6">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('login');
-                setAuthError('');
-              }}
-              className={`py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all ${
-                authMode === 'login'
-                  ? 'bg-emerald-600 text-white shadow'
-                  : 'text-gray-400 hover:text-gray-200'
-              }`}
-            >
-              Anmelden
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('signup');
-                setAuthError('');
-              }}
-              className={`py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all ${
-                authMode === 'signup'
-                  ? 'bg-cyan-600 text-white shadow'
-                  : 'text-gray-400 hover:text-gray-200'
-              }`}
-            >
-              Neu registrieren
-            </button>
-          </div>
-
           {authError && (
             <div className="mb-4 p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs leading-relaxed">
               {authError}
@@ -178,54 +171,86 @@ export default function TravelAuthGate({ session, onExitTravel, children }) {
             </div>
           )}
 
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                E-Mail-Adresse
-              </label>
-              <input
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@beispiel.de"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-gray-950 border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500"
-                required
-              />
-            </div>
+          {step === 'email' ? (
+            <form onSubmit={handleSendOtp} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                  E-Mail-Adresse
+                </label>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@beispiel.de"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-gray-950 border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                Passwort
-              </label>
-              <input
-                type="password"
-                autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-gray-950 border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-emerald-500"
-                required
-              />
-            </div>
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 font-bold text-xs uppercase tracking-wider text-white shadow-lg transition-all"
+              >
+                {authLoading ? 'Code wird gesendet...' : 'Einmal-Code per E-Mail senden'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <div className="p-3 rounded-xl bg-gray-950 border border-gray-800 text-xs text-gray-300 flex items-center justify-between gap-2">
+                <span className="truncate">{email.trim().toLowerCase()}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('email');
+                    setAuthError('');
+                    setAuthInfo('');
+                  }}
+                  className="text-cyan-400 hover:text-cyan-300 font-semibold shrink-0"
+                >
+                  Ändern
+                </button>
+              </div>
 
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 font-bold text-xs uppercase tracking-wider text-white shadow-lg transition-all"
-            >
-              {authLoading
-                ? 'Bitte warten...'
-                : authMode === 'login'
-                ? 'In den Reiseplaner einloggen'
-                : 'Kostenlos als Fremdnutzer starten'}
-            </button>
-          </form>
+              <div>
+                <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                  Einmal-Code aus deiner E-Mail
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={10}
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  placeholder="z. B. 123456"
+                  className="w-full px-3.5 py-3 rounded-xl bg-gray-950 border border-gray-700 text-center text-lg font-mono tracking-[0.3em] text-white placeholder-gray-600 focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 font-bold text-xs uppercase tracking-wider text-white shadow-lg transition-all"
+              >
+                {authLoading ? 'Code wird geprüft...' : 'Code bestätigen & einloggen'}
+              </button>
+
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={handleSendOtp}
+                className="w-full py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors"
+              >
+                Neuen Code anfordern
+              </button>
+            </form>
+          )}
 
           <p className="mt-5 text-[11px] text-gray-400 leading-relaxed text-center">
-            {authMode === 'signup'
-              ? 'Neue Konten werden automatisch und isoliert mit der Rolle „Fremdnutzer“ (bis zu 3 aktive Reisen) freigeschaltet.'
-              : 'Nutze dein bestehendes RADAR-Konto oder registriere dich neu für den Reiseplaner.'}
+            Kein Passwort nötig: Bestehende Rollen (Eigennutzung / Tester) werden automatisch erkannt, neue E-Mail-Adressen starten isoliert als Fremdnutzer (max. 3 aktive Reisen).
           </p>
         </div>
       </div>
