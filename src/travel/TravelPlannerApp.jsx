@@ -1,15 +1,18 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b/8.1c: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1e: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelPlannerApp.jsx
-// Zweck: Haupt-Workspace für /reiseplaner (Reisen, Baustein-Timeline, Kosten,
-//        JSON-Import, Mitreisenden-Freigaben, Owner-Rollenverwaltung,
-//        Google-Drive-Ordner-Sync inkl. Reise-Filter & "Alle Ordner laden",
-//        stille Owner-Ausnahmeregel & widerrufbarer Nur-Lesen-Link für Alexander)
+// Zweck: Mobile-First-Startseite mit interaktiver Routenkarte, Stressfrei-
+//        Fokus-Ansicht (Buchungsnummern & Offline-Cache), KI-Ziel-Entdecker
+//        sowie ausgelagertem Technik-/Verwaltungs-Menü (Drive-Sync, JSON-Import,
+//        Reiselink für Alexander, Mitreisende & Owner-Rollen)
 // =============================================================================
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../supabaseClient';
 import TravelAuthGate from './TravelAuthGate';
+import TravelMapDashboard from './TravelMapDashboard';
+import TravelAiExploreModal from './TravelAiExploreModal';
+import TravelSettingsDrawer from './TravelSettingsDrawer';
 import {
   TRAVEL_ROLE_META,
   TRIP_STATUS_OPTIONS,
@@ -32,6 +35,9 @@ import {
   deleteTravelRole,
   calculateTripTotals,
   importTravelJsonToTrip,
+  geocodeTripItems,
+  saveTripOfflineCache,
+  loadTripOfflineCache,
 } from './travelApi';
 
 const OWNER_BYPASS_STORAGE_KEY = 'sonar_travel_owner_bypass_key_v1';
@@ -108,10 +114,10 @@ function formatMoney(amount, currency = 'EUR') {
   try {
     return new Intl.NumberFormat('de-DE', {
       style: 'currency',
-      currency: currency.toUpperCase(),
+      currency: String(currency || 'EUR').toUpperCase(),
     }).format(num);
   } catch {
-    return `${num.toFixed(2)} ${currency}`;
+    return `${num.toFixed(2)} ${currency || 'EUR'}`;
   }
 }
 
@@ -123,6 +129,27 @@ function suggestTitleFromDriveFolder(folderName) {
     .trim();
 }
 
+function useOnlineStatus() {
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  useEffect(() => {
+    const goOnline = () => setIsOffline(false);
+    const goOffline = () => setIsOffline(true);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+  return isOffline;
+}
+
+// =============================================================================
+// HAUPT-WORKSPACE (MOBILE-FIRST & MODULAR)
+// =============================================================================
+
 function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const userId = session.user.id;
   const isOwnerRole = roleRow?.role === 'owner';
@@ -130,12 +157,24 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     label: roleRow?.role || 'Nutzer',
     badgeClass: 'bg-gray-700/40 text-gray-200 border-gray-600',
   };
+  const isOffline = useOnlineStatus();
+
+  // --- MOBILE NAVIGATION & ANSICHT ---
+  const [activeView, setActiveView] = useState('map'); // 'map' | 'stops' | 'tickets'
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [selectedItemId, setSelectedItemId] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // --- KI-ENTDECKER & GEOCODING ---
+  const [exploreOpen, setExploreOpen] = useState(false);
+  const [exploreContext, setExploreContext] = useState(null);
+  const [geocodingBusy, setGeocodingBusy] = useState(false);
+  const [offlineCachedAt, setOfflineCachedAt] = useState(null);
 
   // --- REISEN & AUSWAHL ---
   const [trips, setTrips] = useState([]);
   const [tripsLoading, setTripsLoading] = useState(true);
   const [selectedTripId, setSelectedTripId] = useState(null);
-  const [activeSubTab, setActiveSubTab] = useState('timeline'); // 'timeline' | 'shares'
 
   // --- BAUSTEINE & FREIGABEN ---
   const [items, setItems] = useState([]);
@@ -170,7 +209,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importJsonText, setImportJsonText] = useState('');
-  const [importTargetMode, setImportTargetMode] = useState('new'); // 'new' | 'current'
+  const [importTargetMode, setImportTargetMode] = useState('new');
   const [importSaving, setImportSaving] = useState(false);
 
   const [rolesModalOpen, setRolesModalOpen] = useState(false);
@@ -181,42 +220,50 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
   // --- STUFE 8.1c: GOOGLE-DRIVE-ORDNER & AUTO-CRON (EXKLUSIV OWNER) ---
   const [driveFolders, setDriveFolders] = useState([]);
-  const [driveFolderMode, setDriveFolderMode] = useState('travel'); // 'travel' | 'all'
+  const [driveFolderMode, setDriveFolderMode] = useState('travel');
   const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
   const [selectedDriveFolderId, setSelectedDriveFolderId] = useState('');
   const [driveAutoSyncEnabled, setDriveAutoSyncEnabled] = useState(true);
   const [driveSource, setDriveSource] = useState(null);
   const [driveSyncing, setDriveSyncing] = useState(false);
 
-  const showSuccess = (msg) => {
+  const showSuccess = useCallback((msg) => {
     setBannerError('');
     setBannerSuccess(msg);
     setTimeout(() => {
       setBannerSuccess((prev) => (prev === msg ? '' : prev));
     }, 4500);
-  };
+  }, []);
 
-  const showError = (msg) => {
+  const showError = useCallback((msg) => {
     setBannerSuccess('');
     setBannerError(msg);
-  };
+  }, []);
 
-  // --- REISEN LADEN ---
+  // --- REISEN LADEN (MIT OFFLINE-FALLBACK) ---
   const loadTrips = useCallback(async () => {
     setTripsLoading(true);
     try {
       const data = await listTrips();
       setTrips(data);
+      saveTripOfflineCache(`user_${userId}_trips`, { trips: data });
       setSelectedTripId((prev) => {
         if (prev && data.some((t) => t.id === prev)) return prev;
         return data[0]?.id || null;
       });
     } catch (err) {
-      showError(err.message);
+      const cached = loadTripOfflineCache(`user_${userId}_trips`);
+      if (cached?.trips?.length) {
+        setTrips(cached.trips);
+        setOfflineCachedAt(cached.cached_at || null);
+        setSelectedTripId((prev) => prev || cached.trips[0]?.id || null);
+      } else {
+        showError(err.message);
+      }
     } finally {
       setTripsLoading(false);
     }
-  }, []);
+  }, [userId, showError]);
 
   useEffect(() => {
     loadTrips();
@@ -234,36 +281,50 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     [trips, userId]
   );
 
-  // --- BAUSTEINE & FREIGABEN FÜR GEWÄHLTE REISE LADEN ---
-  const loadTripDetails = useCallback(async (tripId) => {
-    if (!tripId) {
-      setItems([]);
-      setShares([]);
-      return;
-    }
+  // --- BAUSTEINE & FREIGABEN LADEN (MIT OFFLINE-CACHE) ---
+  const loadTripDetails = useCallback(
+    async (tripId) => {
+      if (!tripId) {
+        setItems([]);
+        setShares([]);
+        return;
+      }
 
-    setItemsLoading(true);
-    setSharesLoading(true);
-    try {
-      const [loadedItems, loadedShares] = await Promise.all([
-        listTripItems(tripId),
-        listTripShares(tripId),
-      ]);
-      setItems(loadedItems);
-      setShares(loadedShares);
-    } catch (err) {
-      showError(err.message);
-    } finally {
-      setItemsLoading(false);
-      setSharesLoading(false);
-    }
-  }, []);
+      setItemsLoading(true);
+      setSharesLoading(true);
+      try {
+        const [loadedItems, loadedShares] = await Promise.all([
+          listTripItems(tripId),
+          listTripShares(tripId),
+        ]);
+        setItems(loadedItems);
+        setShares(loadedShares);
+        const nowIso = new Date().toISOString();
+        setOfflineCachedAt(nowIso);
+        saveTripOfflineCache(`trip_${tripId}`, { items: loadedItems });
+      } catch (err) {
+        const cached = loadTripOfflineCache(`trip_${tripId}`);
+        if (cached?.items) {
+          setItems(cached.items);
+          setOfflineCachedAt(cached.cached_at || null);
+        } else {
+          showError(err.message);
+        }
+      } finally {
+        setItemsLoading(false);
+        setSharesLoading(false);
+      }
+    },
+    [showError]
+  );
 
   useEffect(() => {
+    setSelectedItemId(null);
+    setActiveCategory('all');
     loadTripDetails(selectedTripId);
   }, [selectedTripId, loadTripDetails]);
 
-  // --- STUFE 8.1c: DRIVE-QUELLE & ORDNERLISTE (EXKLUSIV OWNER) ---
+  // --- DRIVE-QUELLE & ORDNERLISTE (EXKLUSIV OWNER) ---
   const loadDriveSourceForTrip = useCallback(
     async (tripId) => {
       if (!isOwnerRole || !tripId) {
@@ -318,7 +379,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         setDriveFoldersLoading(false);
       }
     },
-    [isOwnerRole]
+    [isOwnerRole, showError]
   );
 
   useEffect(() => {
@@ -326,7 +387,12 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     loadDriveSourceForTrip(selectedTripId);
   }, [isOwnerRole, selectedTripId, loadDriveSourceForTrip]);
 
-  // --- STUFE 8.1d: WIDERRUFBARER NUR-LESEN-LINK FÜR ALEXANDER (OHNE LOGIN) ---
+  useEffect(() => {
+    if (!isOwnerRole) return;
+    loadDriveFolders('travel');
+  }, [isOwnerRole, loadDriveFolders]);
+
+  // --- WIDERRUFBARER NUR-LESEN-LINK FÜR ALEXANDER ---
   const buildGuestShareUrl = useCallback((token) => {
     if (!token) return '';
     return `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(
@@ -334,29 +400,26 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     )}`;
   }, []);
 
-  const loadAlexGuestLink = useCallback(
-    async (tripId) => {
-      if (!tripId) {
-        setAlexGuestLink(null);
-        return;
-      }
-      try {
-        const { data, error } = await supabase
-          .from('travel_guest_links')
-          .select('*')
-          .eq('trip_id', tripId)
-          .eq('is_active', true)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (error) throw error;
-        setAlexGuestLink(data || null);
-      } catch {
-        setAlexGuestLink(null);
-      }
-    },
-    []
-  );
+  const loadAlexGuestLink = useCallback(async (tripId) => {
+    if (!tripId) {
+      setAlexGuestLink(null);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('travel_guest_links')
+        .select('*')
+        .eq('trip_id', tripId)
+        .eq('is_active', true)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      setAlexGuestLink(data || null);
+    } catch {
+      setAlexGuestLink(null);
+    }
+  }, []);
 
   useEffect(() => {
     if (!selectedTripId || (!isSelectedTripOwner && !isOwnerRole)) {
@@ -371,7 +434,6 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     setAlexLinkBusy(true);
     try {
       let activeLink = alexGuestLink && alexGuestLink.is_active ? alexGuestLink : null;
-
       if (!activeLink) {
         const { data, error } = await supabase
           .from('travel_guest_links')
@@ -401,8 +463,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
       showSuccess(
         copied
-          ? 'Reiselink für Alexander erstellt & in die Zwischenablage kopiert (Nur Lesen, ohne Login).'
-          : 'Reiselink für Alexander ist aktiv – du kannst ihn im Tab „Mitreisende“ kopieren.'
+          ? 'Reiselink für Alexander erstellt & in die Zwischenablage kopiert.'
+          : 'Reiselink für Alexander ist aktiv – du kannst ihn im Menü unter „Teilen“ kopieren.'
       );
     } catch (err) {
       showError(err?.message || 'Reiselink für Alexander konnte nicht erstellt werden.');
@@ -439,11 +501,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
-  useEffect(() => {
-    if (!isOwnerRole) return;
-    loadDriveFolders('travel');
-  }, [isOwnerRole, loadDriveFolders]);
-
+  // --- DRIVE SYNC ---
   const handleSyncDriveNow = async () => {
     if (!isOwnerRole || !selectedTrip || !selectedDriveFolderId) return;
     const folderObj = driveFolders.find((f) => f.id === selectedDriveFolderId);
@@ -478,6 +536,25 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       await loadDriveSourceForTrip(selectedTrip.id);
     } finally {
       setDriveSyncing(false);
+    }
+  };
+
+  // --- KARTEN-GEOCODING ---
+  const handleGeocodeMissing = async () => {
+    if (!selectedTrip?.id) return;
+    setGeocodingBusy(true);
+    try {
+      const res = await geocodeTripItems(selectedTrip.id);
+      await loadTripDetails(selectedTrip.id);
+      showSuccess(
+        res?.updated > 0
+          ? `${res.updated} Orte wurden auf der Karte verortet.`
+          : 'Alle erkennbaren Orte sind bereits auf der Karte gesetzt.'
+      );
+    } catch (err) {
+      showError(err?.message || 'Orte konnten nicht verortet werden.');
+    } finally {
+      setGeocodingBusy(false);
     }
   };
 
@@ -607,6 +684,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
     try {
       await deleteTrip(trip.id);
+      setSettingsOpen(false);
       showSuccess('Reise gelöscht.');
       await loadTrips();
     } catch (err) {
@@ -656,10 +734,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         await updateTripItem(editingItemId, itemForm);
         showSuccess('Baustein aktualisiert.');
       } else {
-        await createTripItem({
+        const created = await createTripItem({
           ...itemForm,
           trip_id: selectedTrip.id,
         });
+        setSelectedItemId(created?.id || null);
         showSuccess('Baustein hinzugefügt.');
       }
       setItemModalOpen(false);
@@ -675,11 +754,26 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     if (!window.confirm(`Baustein „${item.title}“ wirklich löschen?`)) return;
     try {
       await deleteTripItem(item.id);
+      if (selectedItemId === item.id) setSelectedItemId(null);
       showSuccess('Baustein gelöscht.');
       await loadTripDetails(selectedTripId);
     } catch (err) {
       showError(err.message);
     }
+  };
+
+  // --- KI-ENTDECKER ÜBERNAHME ---
+  const handleSaveExploredItem = async (itemPayload) => {
+    const created = await createTripItem(itemPayload);
+    await loadTripDetails(selectedTrip.id);
+    if (created?.id) setSelectedItemId(created.id);
+    showSuccess(`Zwischenziel „${itemPayload.title}“ zur Route hinzugefügt.`);
+  };
+
+  const handleAttachExploredInsights = async (itemId, patch) => {
+    await updateTripItem(itemId, patch);
+    await loadTripDetails(selectedTrip.id);
+    showSuccess('Kurzinfo & Highlights am Baustein gespeichert.');
   };
 
   // --- FREIGABEN (SHARES) ---
@@ -707,7 +801,9 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     try {
       const nextPerm = share.permission === 'edit' ? 'read' : 'edit';
       await updateTripShare(share.id, { permission: nextPerm });
-      showSuccess(`Berechtigung auf „${nextPerm === 'edit' ? 'Bearbeiten' : 'Nur Lesen'}“ geändert.`);
+      showSuccess(
+        `Berechtigung auf „${nextPerm === 'edit' ? 'Bearbeiten' : 'Nur Lesen'}“ geändert.`
+      );
       await loadTripDetails(selectedTrip.id);
     } catch (err) {
       showError(err.message);
@@ -828,90 +924,85 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
-  const hasSelectedDriveSourceOutsideList = Boolean(
-    driveSource?.drive_folder_id &&
-      !driveFolders.some((f) => f.id === driveSource.drive_folder_id)
-  );
+  const navTabs = [
+    { id: 'map', label: 'Karte', icon: '🗺️' },
+    { id: 'stops', label: 'Ziele', icon: '📍' },
+    { id: 'tickets', label: 'Tickets', icon: '🎫' },
+  ];
 
   return (
-    <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col">
-      {/* TOPBAR */}
-      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-4 sm:px-6 py-3">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-xl">
+    <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col pb-20 sm:pb-6">
+      {/* SCHLANKER MOBILE-FIRST HEADER (OHNE TECHNIK-BALLAST) */}
+      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-3.5 sm:px-6 py-2.5">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="flex items-center gap-2.5 min-w-0 text-left group"
+          >
+            <div className="w-9 h-9 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-lg shrink-0">
               🧭
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base sm:text-lg font-extrabold tracking-wide text-white">
-                  SONAR Reiseplaner
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-sm sm:text-base font-extrabold text-white truncate max-w-[180px] sm:max-w-[300px]">
+                  {selectedTrip ? selectedTrip.title : 'SONAR Reiseplaner'}
                 </h1>
-                <span
-                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${roleMeta.badgeClass}`}
-                >
-                  {roleMeta.label}
-                </span>
+                <span className="text-[10px] text-gray-400 group-hover:text-emerald-300">▾</span>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-gray-400 flex-wrap">
-                <span>{session.user.email}</span>
-                <span>•</span>
-                <span>
-                  Kontingent:{' '}
-                  <strong className="text-gray-200">
-                    {ownActiveTripCount} / {roleRow.max_trips === null ? '∞' : roleRow.max_trips}
-                  </strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyUid}
-                  title="Eigene User-UUID für Mitreisenden-Freigaben kopieren"
-                  className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2"
-                >
-                  {copiedUid ? 'UUID kopiert ✓' : 'Meine UUID kopieren'}
-                </button>
-              </div>
+              <p className="text-[11px] text-gray-400 truncate">
+                {selectedTrip
+                  ? `${formatDateRange(selectedTrip.start_date, selectedTrip.end_date)}${
+                      Object.keys(tripTotals).length > 0
+                        ? ` • ${Object.entries(tripTotals)
+                            .map(([curr, sum]) => formatMoney(sum, curr))
+                            .join(' + ')}`
+                        : ''
+                    }`
+                  : 'Reise wählen oder neu anlegen'}
+              </p>
             </div>
-          </div>
+          </button>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                setImportTargetMode(selectedTrip && canEditSelectedTrip ? 'current' : 'new');
-                setImportModalOpen(true);
-              }}
-              className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-semibold text-cyan-300 transition-colors"
-            >
-              📥 JSON-Import
-            </button>
+          {/* DESKTOP-TABS */}
+          <nav className="hidden sm:flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800">
+            {navTabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveView(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 ${
+                  activeView === t.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <span>{t.icon}</span>
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </nav>
 
-            {isOwnerRole && (
+          {/* RECHTE KURZAKTIONEN */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectedTrip && canEditSelectedTrip && (
               <button
                 type="button"
-                onClick={openRolesModal}
-                className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-semibold text-amber-300 transition-colors"
+                onClick={openCreateItemModal}
+                title="Baustein manuell hinzufügen"
+                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow"
               >
-                🛡️ Rollen (Owner)
+                + <span className="hidden sm:inline">Baustein</span>
               </button>
             )}
-
-            {onExitTravel && (
-              <button
-                type="button"
-                onClick={onExitTravel}
-                className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors"
-              >
-                ← RADAR
-              </button>
-            )}
-
             <button
               type="button"
-              onClick={onSignOut}
-              className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-red-900/50 border border-gray-700 hover:border-red-500/40 text-xs font-semibold text-gray-300 hover:text-red-200 transition-colors"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Menü & Technik öffnen"
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-bold text-gray-200 flex items-center gap-1.5"
             >
-              Abmelden
+              <span>☰</span>
+              <span className="hidden sm:inline">Menü</span>
             </button>
           </div>
         </div>
@@ -919,9 +1010,9 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
       {/* STATUS-BANNER */}
       {(bannerError || bannerSuccess) && (
-        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4">
+        <div className="max-w-5xl w-full mx-auto px-3.5 sm:px-6 pt-3">
           {bannerError && (
-            <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-center justify-between gap-3">
+            <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-center justify-between gap-3">
               <span>⚠️ {bannerError}</span>
               <button
                 type="button"
@@ -933,7 +1024,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             </div>
           )}
           {bannerSuccess && (
-            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs flex items-center justify-between gap-3">
+            <div className="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs flex items-center justify-between gap-3">
               <span>✅ {bannerSuccess}</span>
               <button
                 type="button"
@@ -947,609 +1038,173 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         </div>
       )}
 
-      {/* HAUPTBEREICH */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LINKE SPALTE: REISEN-LISTE */}
-        <aside className="lg:col-span-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-gray-300">
-              Meine Reisen ({trips.length})
-            </h2>
-            <button
-              type="button"
-              onClick={openCreateTripModal}
-              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow transition-colors"
-            >
-              + Neue Reise
-            </button>
+      {/* HAUPTBEREICH: RUHIGES KARTEN- & FOKUS-DASHBOARD */}
+      <main className="max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 flex-1">
+        {tripsLoading ? (
+          <div className="p-10 rounded-3xl bg-gray-900 border border-gray-800 text-center text-sm text-gray-400">
+            Reiseplan wird geladen...
           </div>
-
-          {tripsLoading ? (
-            <div className="p-6 rounded-2xl bg-gray-900 border border-gray-800 text-center text-xs text-gray-400">
-              Reisen werden geladen...
-            </div>
-          ) : trips.length === 0 ? (
-            <div className="p-6 rounded-2xl bg-gray-900 border border-dashed border-gray-700 text-center space-y-3">
-              <div className="text-3xl">🌍</div>
-              <p className="text-sm font-semibold text-gray-200">Noch keine Reise angelegt</p>
-              <p className="text-xs text-gray-400 leading-relaxed">
-                Starte deine erste Reiseplanung oder importiere direkt ein bestehendes Reise-JSON.
-              </p>
+        ) : !selectedTrip ? (
+          <div className="p-8 rounded-3xl bg-gray-900 border border-dashed border-gray-700 text-center space-y-4">
+            <div className="text-4xl">🌍</div>
+            <h2 className="text-lg font-extrabold text-white">Noch keine Reise angelegt</h2>
+            <p className="text-xs sm:text-sm text-gray-400 max-w-md mx-auto">
+              Starte deine erste Reiseplanung oder verknüpfe direkt einen Google-Drive-Reiseordner im Menü.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={openCreateTripModal}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white"
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow"
               >
-                Erste Reise anlegen
+                + Erste Reise anlegen
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="px-4 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-bold text-gray-200"
+              >
+                ☰ Menü & Drive öffnen
               </button>
             </div>
-          ) : (
-            <div className="space-y-2.5">
-              {trips.map((trip) => {
-                const isSelected = trip.id === selectedTripId;
-                const isShared = trip.user_id !== userId;
-                const statusLabel =
-                  TRIP_STATUS_OPTIONS.find((s) => s.value === trip.status)?.label || trip.status;
-
-                return (
-                  <button
-                    key={trip.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedTripId(trip.id);
-                      setActiveSubTab('timeline');
-                    }}
-                    className={`w-full text-left p-4 rounded-2xl border transition-all ${
-                      isSelected
-                        ? 'bg-gray-900 border-emerald-500/70 shadow-lg shadow-emerald-950/30'
-                        : 'bg-gray-900/60 border-gray-800 hover:border-gray-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-1">
-                      <h3 className="text-sm font-bold text-white leading-snug">{trip.title}</h3>
-                      <span className="shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 border border-gray-700">
-                        {statusLabel}
-                      </span>
-                    </div>
-                    {trip.destination && (
-                      <p className="text-xs text-emerald-300 mb-1">📍 {trip.destination}</p>
-                    )}
-                    <div className="flex items-center justify-between text-[11px] text-gray-400">
-                      <span>🗓️ {formatDateRange(trip.start_date, trip.end_date)}</span>
-                      {isShared && (
-                        <span className="text-cyan-300 font-semibold">👥 Geteilt</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </aside>
-
-        {/* RECHTE SPALTE: REISE-DETAIL */}
-        <section className="lg:col-span-8">
-          {!selectedTrip ? (
-            <div className="h-full min-h-[320px] rounded-3xl bg-gray-900/50 border border-gray-800 flex flex-col items-center justify-center p-8 text-center">
-              <div className="text-4xl mb-3">🧳</div>
-              <p className="text-sm font-semibold text-gray-300">
-                Wähle links eine Reise aus oder lege eine neue an.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-3xl bg-gray-900 border border-gray-800 overflow-hidden shadow-xl">
-              {/* REISE-HEADER */}
-              <div className="p-5 sm:p-6 border-b border-gray-800 bg-gradient-to-r from-gray-900 via-gray-900 to-emerald-950/30">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <h2 className="text-xl font-extrabold text-white">{selectedTrip.title}</h2>
-                      {!isSelectedTripOwner && (
-                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                          {canEditSelectedTrip ? 'Geteilt (Bearbeiten)' : 'Geteilt (Nur Lesen)'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 text-xs text-gray-400 flex-wrap">
-                      {selectedTrip.destination && <span>📍 {selectedTrip.destination}</span>}
-                      <span>🗓️ {formatDateRange(selectedTrip.start_date, selectedTrip.end_date)}</span>
-                      <span>💱 {selectedTrip.currency}</span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {(isSelectedTripOwner || isOwnerRole) && (
-                      <button
-                        type="button"
-                        onClick={handleShareWithAlex}
-                        disabled={alexLinkBusy}
-                        className="px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 disabled:opacity-50 border border-cyan-500/40 text-xs font-bold text-cyan-200 transition-colors"
-                      >
-                        {alexLinkBusy ? 'Erstelle Link...' : '🔗 Reiselink mit Alex teilen'}
-                      </button>
-                    )}
-                    {canEditSelectedTrip && (
-                      <button
-                        type="button"
-                        onClick={() => openEditTripModal(selectedTrip)}
-                        className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-xs font-semibold text-gray-200"
-                      >
-                        ✏️ Reise bearbeiten
-                      </button>
-                    )}
-                    {isSelectedTripOwner && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTrip(selectedTrip)}
-                        className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-xs font-semibold text-red-300"
-                      >
-                        🗑️ Löschen
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* KOSTEN-KPI-ZEILE */}
-                <div className="mt-4 pt-4 border-t border-gray-800/80 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs text-gray-400">Bausteine:</span>
-                    <span className="text-xs font-bold text-white bg-gray-800 px-2.5 py-1 rounded-lg">
-                      {items.length}
-                    </span>
-                    <span className="text-xs text-gray-400 ml-2">Gesamtkosten (ohne Storno):</span>
-                    {Object.keys(tripTotals).length === 0 ? (
-                      <span className="text-xs font-semibold text-gray-500">0,00 {selectedTrip.currency}</span>
-                    ) : (
-                      Object.entries(tripTotals).map(([curr, sum]) => (
-                        <span
-                          key={curr}
-                          className="text-xs font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 rounded-lg"
-                        >
-                          {formatMoney(sum, curr)}
-                        </span>
-                      ))
-                    )}
-                  </div>
-
-                  {/* SUB-TABS */}
-                  <div className="flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800">
-                    <button
-                      type="button"
-                      onClick={() => setActiveSubTab('timeline')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                        activeSubTab === 'timeline'
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-gray-400 hover:text-gray-200'
-                      }`}
-                    >
-                      🗓️ Bausteine ({items.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveSubTab('shares')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                        activeSubTab === 'shares'
-                          ? 'bg-cyan-600 text-white'
-                          : 'text-gray-400 hover:text-gray-200'
-                      }`}
-                    >
-                      👥 Mitreisende ({shares.length})
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* TAB 1: TIMELINE / BAUSTEINE */}
-              {activeSubTab === 'timeline' && (
-                <div className="p-5 sm:p-6 space-y-4">
-                  {/* STUFE 8.1c: GOOGLE-DRIVE-ORDNER & AUTO-CRON (EXKLUSIV OWNER) */}
-                  {isOwnerRole && (
-                    <div className="p-4 rounded-2xl bg-gray-950/90 border border-emerald-500/30 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                            Google-Drive-Ordner & Auto-Cron
-                          </h3>
-                          <p className="text-[11px] text-gray-400">
-                            {driveFolderMode === 'all'
-                              ? `Alle Google-Drive-Ordner geladen (${driveFolders.length} Ordner).`
-                              : `Reise- & Urlaubs-Filter aktiv (${driveFolders.length} passende Ordner).`}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => loadDriveFolders('travel')}
-                            disabled={driveFoldersLoading || driveSyncing}
-                            className={`px-2.5 py-1 rounded-lg disabled:opacity-50 border text-[11px] font-semibold transition-colors ${
-                              driveFolderMode === 'travel'
-                                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/30'
-                                : 'bg-gray-800 hover:bg-gray-700 border-gray-700 text-gray-200'
-                            }`}
-                          >
-                            {driveFoldersLoading && driveFolderMode === 'travel'
-                              ? 'Lädt...'
-                              : 'Reise-Ordner'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => loadDriveFolders('all')}
-                            disabled={driveFoldersLoading || driveSyncing}
-                            className={`px-2.5 py-1 rounded-lg disabled:opacity-50 border text-[11px] font-semibold transition-colors ${
-                              driveFolderMode === 'all'
-                                ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200 hover:bg-cyan-500/30'
-                                : 'bg-gray-800 hover:bg-gray-700 border-gray-700 text-gray-200'
-                            }`}
-                          >
-                            {driveFoldersLoading && driveFolderMode === 'all'
-                              ? 'Lädt alle...'
-                              : 'Alle Ordner laden'}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                        <div className="sm:col-span-8">
-                          <select
-                            value={selectedDriveFolderId}
-                            onChange={(e) => setSelectedDriveFolderId(e.target.value)}
-                            className="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-xs text-white focus:outline-none focus:border-emerald-500"
-                          >
-                            <option value="">Google-Drive-Ordner auswählen...</option>
-                            {hasSelectedDriveSourceOutsideList && (
-                              <option value={driveSource.drive_folder_id}>
-                                {driveSource.drive_folder_name} (Aktuell verknüpft)
-                              </option>
-                            )}
-                            {driveFolders.map((folder) => (
-                              <option key={folder.id} value={folder.id}>
-                                {folder.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="sm:col-span-4">
-                          <button
-                            type="button"
-                            onClick={handleSyncDriveNow}
-                            disabled={driveSyncing || !selectedDriveFolderId}
-                            className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white shadow transition-colors"
-                          >
-                            {driveSyncing ? 'Synchronisiere...' : 'Jetzt synchronisieren'}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={driveAutoSyncEnabled}
-                            onChange={(e) => setDriveAutoSyncEnabled(e.target.checked)}
-                            className="rounded border-gray-600 bg-gray-900 text-emerald-500 focus:ring-emerald-500"
-                          />
-                          <span>Automatischen Cron-Sync für diesen Ordner aktiv lassen</span>
-                        </label>
-
-                        {driveSource && (
-                          <div className="text-gray-400">
-                            Quelle:{' '}
-                            <strong className="text-gray-200">{driveSource.drive_folder_name}</strong>{' '}
-                            • Status:{' '}
-                            <strong
-                              className={
-                                driveSource.last_sync_status === 'error'
-                                  ? 'text-red-300'
-                                  : driveSource.last_sync_status === 'ok'
-                                  ? 'text-emerald-300'
-                                  : 'text-cyan-300'
-                              }
-                            >
-                              {driveSource.last_sync_status}
-                            </strong>
-                            {driveSource.last_synced_at
-                              ? ` • Stand: ${formatDateTime(driveSource.last_synced_at)}`
-                              : ''}
-                          </div>
-                        )}
-                      </div>
-
-                      {driveSource?.last_sync_error && (
-                        <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] text-red-200">
-                          Letzter Sync-Fehler: {driveSource.last_sync_error}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                      Chronologische Reise-Bausteine
-                    </h3>
-                    {canEditSelectedTrip && (
-                      <button
-                        type="button"
-                        onClick={openCreateItemModal}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow"
-                      >
-                        + Baustein hinzufügen
-                      </button>
-                    )}
-                  </div>
-
-                  {itemsLoading ? (
-                    <p className="text-xs text-gray-400 py-8 text-center">Bausteine werden geladen...</p>
-                  ) : items.length === 0 ? (
-                    <div className="p-8 rounded-2xl bg-gray-950/60 border border-dashed border-gray-800 text-center space-y-2">
-                      <p className="text-sm font-semibold text-gray-300">Noch keine Bausteine vorhanden</p>
-                      <p className="text-xs text-gray-500">
-                        Ergänze Flüge, Züge, Mietwagen, Hotels, Aktivitäten oder Ausgaben.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {items.map((item) => {
-                        const catMeta = ITEM_CATEGORY_OPTIONS.find((c) => c.value === item.category) || {
-                          label: item.category,
-                          icon: '🧳',
-                        };
-                        const statusMeta = BOOKING_STATUS_OPTIONS.find(
-                          (s) => s.value === item.booking_status
-                        ) || { label: item.booking_status };
-                        const startText = formatDateTime(item.starts_at);
-                        const endText = formatDateTime(item.ends_at);
-
-                        return (
-                          <div
-                            key={item.id}
-                            className={`p-4 rounded-2xl bg-gray-950/80 border transition-all ${
-                              item.booking_status === 'cancelled'
-                                ? 'border-red-900/50 opacity-65'
-                                : 'border-gray-800 hover:border-gray-700'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="flex items-start gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-center text-lg shrink-0">
-                                  {catMeta.icon}
-                                </div>
-                                <div>
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-[11px] font-bold uppercase text-emerald-400">
-                                      {catMeta.label}
-                                    </span>
-                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 border border-gray-700">
-                                      {statusMeta.label}
-                                    </span>
-                                    {item.booking_ref && (
-                                      <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800/50">
-                                        Ref: {item.booking_ref}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <h4 className="text-sm font-bold text-white mt-1">{item.title}</h4>
-                                  <div className="text-xs text-gray-400 mt-1 space-y-0.5">
-                                    {item.provider && <p>Anbieter: {item.provider}</p>}
-                                    {(item.location_from || item.location_to) && (
-                                      <p>
-                                        Route: {item.location_from || '—'} → {item.location_to || '—'}
-                                      </p>
-                                    )}
-                                    {(startText || endText) && (
-                                      <p>
-                                        Zeit: {startText || '—'}
-                                        {endText ? ` bis ${endText}` : ''}
-                                      </p>
-                                    )}
-                                    {item.notes && (
-                                      <p className="text-gray-300 pt-1 whitespace-pre-line">{item.notes}</p>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-col items-end gap-2">
-                                {item.cost_amount !== null && item.cost_amount !== undefined && (
-                                  <span className="text-sm font-extrabold text-emerald-300">
-                                    {formatMoney(item.cost_amount, item.cost_currency)}
-                                  </span>
-                                )}
-                                {canEditSelectedTrip && (
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditItemModal(item)}
-                                      className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-semibold text-gray-200"
-                                    >
-                                      Bearbeiten
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteItem(item)}
-                                      className="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-[11px] font-semibold text-red-300"
-                                    >
-                                      Löschen
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 2: MITREISENDE / FREIGABEN */}
-              {activeSubTab === 'shares' && (
-                <div className="p-5 sm:p-6 space-y-5">
-                  {(isSelectedTripOwner || isOwnerRole) && (
-                    <div className="p-4 rounded-2xl bg-gray-950/90 border border-cyan-500/30 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
-                            Direkt-Reiselink für Alexander (Nur Lesen, ohne Login)
-                          </h3>
-                          <p className="text-[11px] text-gray-400">
-                            Kein Account und kein Login-Stress – zeigt ausschließlich diese Reise im Nur-Lesen-Modus und ist jederzeit widerrufbar.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleShareWithAlex}
-                          disabled={alexLinkBusy}
-                          className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs font-bold text-white shadow transition-colors"
-                        >
-                          {alexLinkBusy
-                            ? 'Lädt...'
-                            : alexGuestLink
-                            ? '🔗 Link kopieren'
-                            : '🔗 Reiselink mit Alex teilen'}
-                        </button>
-                      </div>
-
-                      {alexGuestLink ? (
-                        <div className="space-y-2">
-                          <div className="flex flex-col sm:flex-row gap-2">
-                            <input
-                              type="text"
-                              readOnly
-                              value={buildGuestShareUrl(alexGuestLink.token)}
-                              onFocus={(e) => e.target.select()}
-                              className="flex-1 px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-[11px] font-mono text-cyan-200"
-                            />
-                            <button
-                              type="button"
-                              onClick={handleRevokeAlexLink}
-                              disabled={alexLinkBusy}
-                              className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 border border-red-500/40 text-xs font-semibold text-red-300"
-                            >
-                              Link widerrufen
-                            </button>
-                          </div>
-                          <p className="text-[11px] text-gray-400">
-                            Status: <strong className="text-emerald-300">Aktiv</strong>
-                            {alexGuestLink.last_accessed_at
-                              ? ` • Zuletzt geöffnet: ${formatDateTime(alexGuestLink.last_accessed_at)}`
-                              : ' • Noch nicht geöffnet'}
-                          </p>
-                        </div>
-                      ) : (
-                        <p className="text-[11px] text-gray-500">
-                          Aktuell ist kein Direkt-Link für diese Reise aktiv.
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {isSelectedTripOwner && (
-                    <form
-                      onSubmit={handleAddShare}
-                      className="p-4 rounded-2xl bg-gray-950 border border-gray-800 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
-                    >
-                      <div className="sm:col-span-6">
-                        <label className="block text-xs font-semibold text-gray-300 mb-1">
-                          User-UUID des Mitreisenden
-                        </label>
-                        <input
-                          type="text"
-                          value={shareUserId}
-                          onChange={(e) => setShareUserId(e.target.value)}
-                          placeholder="z. B. 123e4567-e89b-12d3-a456-426614174000"
-                          className="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-xs text-white font-mono focus:outline-none focus:border-cyan-500"
-                          required
-                        />
-                      </div>
-                      <div className="sm:col-span-3">
-                        <label className="block text-xs font-semibold text-gray-300 mb-1">
-                          Recht
-                        </label>
-                        <select
-                          value={sharePermission}
-                          onChange={(e) => setSharePermission(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-xs text-white focus:outline-none focus:border-cyan-500"
-                        >
-                          <option value="read">Nur Lesen</option>
-                          <option value="edit">Bearbeiten</option>
-                        </select>
-                      </div>
-                      <div className="sm:col-span-3">
-                        <button
-                          type="submit"
-                          disabled={shareSaving}
-                          className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs font-bold text-white"
-                        >
-                          {shareSaving ? 'Speichert...' : '+ Freigeben'}
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  {sharesLoading ? (
-                    <p className="text-xs text-gray-400 py-6 text-center">Freigaben werden geladen...</p>
-                  ) : shares.length === 0 ? (
-                    <div className="p-6 rounded-2xl bg-gray-950/60 border border-dashed border-gray-800 text-center text-xs text-gray-400">
-                      Diese Reise ist aktuell nur für dich sichtbar.
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {shares.map((share) => (
-                        <div
-                          key={share.id}
-                          className="p-3.5 rounded-2xl bg-gray-950 border border-gray-800 flex flex-wrap items-center justify-between gap-3"
-                        >
-                          <div>
-                            <p className="text-xs font-mono text-gray-200">
-                              {share.shared_with_user_id === userId
-                                ? 'Du (Mitreisender)'
-                                : share.shared_with_user_id}
-                            </p>
-                            <p className="text-[11px] text-gray-400 mt-0.5">
-                              Berechtigung:{' '}
-                              <strong className="text-cyan-300">
-                                {share.permission === 'edit' ? 'Bearbeiten' : 'Nur Lesen'}
-                              </strong>{' '}
-                              • Status: {share.status}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {isSelectedTripOwner && (
-                              <button
-                                type="button"
-                                onClick={() => handleToggleSharePermission(share)}
-                                className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-semibold text-gray-200"
-                              >
-                                Auf {share.permission === 'edit' ? 'Nur Lesen' : 'Bearbeiten'} stellen
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveShare(share)}
-                              className="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-[11px] font-semibold text-red-300"
-                            >
-                              {share.shared_with_user_id === userId ? 'Reise verlassen' : 'Entfernen'}
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
+          </div>
+        ) : itemsLoading && items.length === 0 ? (
+          <div className="p-10 rounded-3xl bg-gray-900 border border-gray-800 text-center text-sm text-gray-400">
+            Bausteine werden geladen...
+          </div>
+        ) : (
+          <TravelMapDashboard
+            trip={selectedTrip}
+            items={items}
+            activeCategory={activeCategory}
+            onCategoryChange={setActiveCategory}
+            selectedItemId={selectedItemId}
+            onSelectItem={(item) => setSelectedItemId(item ? item.id : null)}
+            canEdit={canEditSelectedTrip}
+            isReadOnlyGuest={false}
+            onEditItem={openEditItemModal}
+            onDeleteItem={handleDeleteItem}
+            onExplorePoint={(ctx) => {
+              setExploreContext(ctx);
+              setExploreOpen(true);
+            }}
+            onOpenExploreSearch={() => {
+              setExploreContext({});
+              setExploreOpen(true);
+            }}
+            onGeocodeMissing={handleGeocodeMissing}
+            geocodingBusy={geocodingBusy}
+            isOffline={isOffline}
+            offlineCachedAt={offlineCachedAt}
+            mode={activeView}
+          />
+        )}
       </main>
+
+      {/* MOBILE BOTTOM-NAVIGATION (DAUMENFREUNDLICH) */}
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-2 py-1.5 grid grid-cols-4 gap-1">
+        {navTabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveView(t.id)}
+            className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+              activeView === t.id
+                ? 'bg-emerald-600/20 text-emerald-300'
+                : 'text-gray-400'
+            }`}
+          >
+            <span className="text-base leading-none">{t.icon}</span>
+            <span>{t.label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+            settingsOpen ? 'bg-cyan-600/20 text-cyan-300' : 'text-gray-400'
+          }`}
+        >
+          <span className="text-base leading-none">☰</span>
+          <span>Menü</span>
+        </button>
+      </nav>
+
+      {/* TECHNIK- & VERWALTUNGS-MENÜ (DRAWER) */}
+      <TravelSettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        session={session}
+        roleRow={roleRow}
+        roleMeta={roleMeta}
+        userId={userId}
+        isOwnerRole={isOwnerRole}
+        ownActiveTripCount={ownActiveTripCount}
+        copiedUid={copiedUid}
+        onCopyUid={handleCopyUid}
+        onOpenRolesModal={openRolesModal}
+        onExitTravel={onExitTravel}
+        onSignOut={onSignOut}
+        trips={trips}
+        tripsLoading={tripsLoading}
+        selectedTrip={selectedTrip}
+        selectedTripId={selectedTripId}
+        isSelectedTripOwner={isSelectedTripOwner}
+        canEditSelectedTrip={canEditSelectedTrip}
+        onSelectTrip={(id) => setSelectedTripId(id)}
+        onOpenCreateTrip={openCreateTripModal}
+        onOpenEditTrip={openEditTripModal}
+        onDeleteTrip={handleDeleteTrip}
+        onOpenImportModal={() => {
+          setImportTargetMode(selectedTrip && canEditSelectedTrip ? 'current' : 'new');
+          setImportModalOpen(true);
+        }}
+        driveFolders={driveFolders}
+        driveFolderMode={driveFolderMode}
+        driveFoldersLoading={driveFoldersLoading}
+        selectedDriveFolderId={selectedDriveFolderId}
+        onChangeDriveFolderId={setSelectedDriveFolderId}
+        driveAutoSyncEnabled={driveAutoSyncEnabled}
+        onChangeDriveAutoSync={setDriveAutoSyncEnabled}
+        driveSource={driveSource}
+        driveSyncing={driveSyncing}
+        onLoadDriveFolders={loadDriveFolders}
+        onSyncDriveNow={handleSyncDriveNow}
+        alexGuestLink={alexGuestLink}
+        alexLinkBusy={alexLinkBusy}
+        alexShareUrl={alexGuestLink ? buildGuestShareUrl(alexGuestLink.token) : ''}
+        onShareWithAlex={handleShareWithAlex}
+        onRevokeAlexLink={handleRevokeAlexLink}
+        shares={shares}
+        sharesLoading={sharesLoading}
+        shareUserId={shareUserId}
+        onChangeShareUserId={setShareUserId}
+        sharePermission={sharePermission}
+        onChangeSharePermission={setSharePermission}
+        shareSaving={shareSaving}
+        onAddShare={handleAddShare}
+        onToggleSharePermission={handleToggleSharePermission}
+        onRemoveShare={handleRemoveShare}
+      />
+
+      {/* KI-ZIEL- & ANREISE-ENTDECKER */}
+      <TravelAiExploreModal
+        open={exploreOpen}
+        onClose={() => setExploreOpen(false)}
+        trip={selectedTrip}
+        items={items}
+        initialContext={exploreContext}
+        canEdit={canEditSelectedTrip}
+        onSaveAsItem={handleSaveExploredItem}
+        onAttachInsightsToItem={handleAttachExploredInsights}
+      />
 
       {/* ===================================================================== */}
       {/* MODAL: REISE ANLEGEN / BEARBEITEN                                     */}
       {/* ===================================================================== */}
       {tripModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-gray-900 border border-gray-700 rounded-3xl p-6 shadow-2xl">
+        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-gray-900 border border-gray-700 rounded-3xl p-6 shadow-2xl my-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-extrabold text-white">
                 {editingTripId ? 'Reise bearbeiten' : 'Neue Reise anlegen'}
@@ -1732,7 +1387,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       {/* MODAL: BAUSTEIN ANLEGEN / BEARBEITEN                                  */}
       {/* ===================================================================== */}
       {itemModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-xl bg-gray-900 border border-gray-700 rounded-3xl p-6 shadow-2xl my-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-extrabold text-white">
@@ -1798,7 +1453,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                     type="text"
                     value={itemForm.provider}
                     onChange={(e) => setItemForm({ ...itemForm, provider: e.target.value })}
-                    placeholder="Airline, Bahn, Hotel, Vermieter"
+                    placeholder="Airline, Bahn, Fähre, Hotel"
                     className="w-full px-3 py-2 rounded-xl bg-gray-950 border border-gray-700 text-sm text-white"
                   />
                 </div>
@@ -1919,7 +1574,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       {/* MODAL: JSON-IMPORT                                                    */}
       {/* ===================================================================== */}
       {importModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-xl bg-gray-900 border border-gray-700 rounded-3xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-white">📥 Reise-JSON importieren</h3>
@@ -2004,10 +1659,10 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       )}
 
       {/* ===================================================================== */}
-      {/* MODAL: OWNER ROLLEN-VERWALTUNG (3-ROLLEN-STEUERUNG)                   */}
+      {/* MODAL: OWNER ROLLEN-VERWALTUNG                                        */}
       {/* ===================================================================== */}
       {rolesModalOpen && isOwnerRole && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-2xl bg-gray-900 border border-amber-500/40 rounded-3xl p-6 shadow-2xl space-y-5 my-auto">
             <div className="flex items-center justify-between">
               <div>
@@ -2095,7 +1750,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   type="text"
                   value={roleForm.notes}
                   onChange={(e) => setRoleForm({ ...roleForm, notes: e.target.value })}
-                  placeholder="z. B. Beta-Tester Januar"
+                  placeholder="z. B. Beta-Tester"
                   className="w-full px-3 py-1.5 rounded-lg bg-gray-900 border border-gray-700 text-xs text-white"
                 />
               </div>
@@ -2179,16 +1834,26 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   );
 }
 
+// =============================================================================
+// LOGIN-FREIE NUR-LESEN-ANSICHT FÜR ALEXANDER (?share=<token>)
+// =============================================================================
+
 function SharedTripGuestView({ shareToken }) {
+  const isOffline = useOnlineStatus();
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [guestLabel, setGuestLabel] = useState('Gast');
   const [trip, setTrip] = useState(null);
   const [items, setItems] = useState([]);
+  const [offlineCachedAt, setOfflineCachedAt] = useState(null);
+  const [activeView, setActiveView] = useState('map'); // 'map' | 'stops' | 'tickets'
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [selectedItemId, setSelectedItemId] = useState(null);
 
   const loadSharedTrip = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
+    const cacheKey = `share_${shareToken.slice(0, 16)}`;
     try {
       const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
         body: { action: 'get_shared_trip', share_token: shareToken },
@@ -2196,15 +1861,31 @@ function SharedTripGuestView({ shareToken }) {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
       if (!data?.trip) throw new Error('Reisedaten konnten nicht geladen werden.');
+      const loadedItems = Array.isArray(data.items) ? data.items : [];
       setGuestLabel(data.label || 'Gast');
       setTrip(data.trip);
-      setItems(Array.isArray(data.items) ? data.items : []);
+      setItems(loadedItems);
+      const nowIso = new Date().toISOString();
+      setOfflineCachedAt(nowIso);
+      saveTripOfflineCache(cacheKey, {
+        label: data.label || 'Gast',
+        trip: data.trip,
+        items: loadedItems,
+      });
     } catch (err) {
-      setTrip(null);
-      setItems([]);
-      setErrorMsg(
-        err?.message || 'Dieser Reiselink ist ungültig oder wurde widerrufen.'
-      );
+      const cached = loadTripOfflineCache(cacheKey);
+      if (cached?.trip) {
+        setGuestLabel(cached.label || 'Gast');
+        setTrip(cached.trip);
+        setItems(Array.isArray(cached.items) ? cached.items : []);
+        setOfflineCachedAt(cached.cached_at || null);
+      } else {
+        setTrip(null);
+        setItems([]);
+        setErrorMsg(
+          err?.message || 'Dieser Reiselink ist ungültig oder wurde widerrufen.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -2215,188 +1896,126 @@ function SharedTripGuestView({ shareToken }) {
   }, [loadSharedTrip]);
 
   const totals = useMemo(() => calculateTripTotals(items), [items]);
-  const statusLabel =
-    TRIP_STATUS_OPTIONS.find((s) => s.value === trip?.status)?.label || trip?.status;
+  const navTabs = [
+    { id: 'map', label: 'Karte', icon: '🗺️' },
+    { id: 'stops', label: 'Ziele', icon: '📍' },
+    { id: 'tickets', label: 'Tickets', icon: '🎫' },
+  ];
 
   return (
-    <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col">
-      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-4 sm:px-6 py-3">
-        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-xl">
+    <div className="min-h-screen w-full bg-gray-950 text-gray-100 font-sans flex flex-col pb-20 sm:pb-6">
+      <header className="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-3.5 sm:px-6 py-2.5">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-lg shrink-0">
               🧭
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base sm:text-lg font-extrabold tracking-wide text-white">
-                  SONAR Reiseplaner
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h1 className="text-sm sm:text-base font-extrabold text-white truncate max-w-[170px] sm:max-w-[280px]">
+                  {trip ? trip.title : 'SONAR Reiseplaner'}
                 </h1>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-200 border-cyan-500/40">
-                  Nur Lesen • {guestLabel}
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-200 border-cyan-500/40">
+                  {guestLabel}
                 </span>
               </div>
-              <p className="text-[11px] text-gray-400">
-                Geteilte Reiseansicht (automatisch aktuell, kein Login nötig)
-              </p>
+              {trip && (
+                <p className="text-[11px] text-gray-400 truncate">
+                  {formatDateRange(trip.start_date, trip.end_date)}
+                  {Object.keys(totals).length > 0
+                    ? ` • ${Object.entries(totals)
+                        .map(([curr, sum]) => formatMoney(sum, curr))
+                        .join(' + ')}`
+                    : ''}
+                </p>
+              )}
             </div>
           </div>
+
+          <nav className="hidden sm:flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800">
+            {navTabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveView(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 ${
+                  activeView === t.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <span>{t.icon}</span>
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </nav>
 
           <button
             type="button"
             onClick={loadSharedTrip}
             disabled={loading}
-            className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 transition-colors"
+            className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-xs font-semibold text-gray-200 shrink-0"
           >
-            {loading ? 'Aktualisiert...' : '↻ Aktualisieren'}
+            {loading ? '...' : '↻'}
           </button>
         </div>
       </header>
 
-      <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
-        {loading ? (
+      <main className="max-w-5xl w-full mx-auto px-3.5 sm:px-6 py-4 flex-1">
+        {loading && !trip ? (
           <div className="p-10 rounded-3xl bg-gray-900 border border-gray-800 text-center text-sm text-gray-400">
             Reiseplan wird geladen...
           </div>
-        ) : errorMsg ? (
+        ) : errorMsg && !trip ? (
           <div className="p-8 rounded-3xl bg-gray-900 border border-red-500/40 text-center space-y-3">
             <div className="text-3xl">🔒</div>
             <h2 className="text-base font-bold text-white">Reiselink nicht verfügbar</h2>
             <p className="text-xs text-red-200">{errorMsg}</p>
           </div>
         ) : (
-          <div className="rounded-3xl bg-gray-900 border border-gray-800 overflow-hidden shadow-xl">
-            <div className="p-5 sm:p-6 border-b border-gray-800 bg-gradient-to-r from-gray-900 via-gray-900 to-emerald-950/30">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap mb-1">
-                    <h2 className="text-xl font-extrabold text-white">{trip.title}</h2>
-                    {statusLabel && (
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 border border-gray-700">
-                        {statusLabel}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-xs text-gray-400 flex-wrap">
-                    {trip.destination && <span>📍 {trip.destination}</span>}
-                    <span>🗓️ {formatDateRange(trip.start_date, trip.end_date)}</span>
-                    <span>💱 {trip.currency}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-4 pt-4 border-t border-gray-800/80 flex flex-wrap items-center gap-2">
-                <span className="text-xs text-gray-400">Bausteine:</span>
-                <span className="text-xs font-bold text-white bg-gray-800 px-2.5 py-1 rounded-lg">
-                  {items.length}
-                </span>
-                <span className="text-xs text-gray-400 ml-2">Gesamtkosten (ohne Storno):</span>
-                {Object.keys(totals).length === 0 ? (
-                  <span className="text-xs font-semibold text-gray-500">
-                    0,00 {trip.currency}
-                  </span>
-                ) : (
-                  Object.entries(totals).map(([curr, sum]) => (
-                    <span
-                      key={curr}
-                      className="text-xs font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 rounded-lg"
-                    >
-                      {formatMoney(sum, curr)}
-                    </span>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="p-5 sm:p-6 space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                Chronologische Reise-Bausteine
-              </h3>
-
-              {items.length === 0 ? (
-                <div className="p-8 rounded-2xl bg-gray-950/60 border border-dashed border-gray-800 text-center text-xs text-gray-400">
-                  Aktuell sind noch keine Bausteine eingetragen.
-                </div>
-              ) : (
-                items.map((item) => {
-                  const catMeta = ITEM_CATEGORY_OPTIONS.find((c) => c.value === item.category) || {
-                    label: item.category,
-                    icon: '🧳',
-                  };
-                  const itemStatusMeta = BOOKING_STATUS_OPTIONS.find(
-                    (s) => s.value === item.booking_status
-                  ) || { label: item.booking_status };
-                  const startText = formatDateTime(item.starts_at);
-                  const endText = formatDateTime(item.ends_at);
-
-                  return (
-                    <div
-                      key={item.id}
-                      className={`p-4 rounded-2xl bg-gray-950/80 border ${
-                        item.booking_status === 'cancelled'
-                          ? 'border-red-900/50 opacity-65'
-                          : 'border-gray-800'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex items-start gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-gray-900 border border-gray-800 flex items-center justify-center text-lg shrink-0">
-                            {catMeta.icon}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-[11px] font-bold uppercase text-emerald-400">
-                                {catMeta.label}
-                              </span>
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-300 border border-gray-700">
-                                {itemStatusMeta.label}
-                              </span>
-                              {item.booking_ref && (
-                                <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800/50">
-                                  Ref: {item.booking_ref}
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="text-sm font-bold text-white mt-1">{item.title}</h4>
-                            <div className="text-xs text-gray-400 mt-1 space-y-0.5">
-                              {item.provider && <p>Anbieter: {item.provider}</p>}
-                              {(item.location_from || item.location_to) && (
-                                <p>
-                                  Route: {item.location_from || '—'} → {item.location_to || '—'}
-                                </p>
-                              )}
-                              {(startText || endText) && (
-                                <p>
-                                  Zeit: {startText || '—'}
-                                  {endText ? ` bis ${endText}` : ''}
-                                </p>
-                              )}
-                              {item.notes && (
-                                <p className="text-gray-300 pt-1 whitespace-pre-line">{item.notes}</p>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {item.cost_amount !== null && item.cost_amount !== undefined && (
-                          <span className="text-sm font-extrabold text-emerald-300">
-                            {formatMoney(item.cost_amount, item.cost_currency)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          <TravelMapDashboard
+            trip={trip}
+            items={items}
+            activeCategory={activeCategory}
+            onCategoryChange={setActiveCategory}
+            selectedItemId={selectedItemId}
+            onSelectItem={(item) => setSelectedItemId(item ? item.id : null)}
+            canEdit={false}
+            isReadOnlyGuest={true}
+            isOffline={isOffline}
+            offlineCachedAt={offlineCachedAt}
+            mode={activeView}
+          />
         )}
       </main>
+
+      {/* MOBILE BOTTOM-NAV FÜR GÄSTE (3 TABS, OHNE TECHNIK-MENÜ) */}
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-gray-800 px-2 py-1.5 grid grid-cols-3 gap-1">
+        {navTabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveView(t.id)}
+            className={`py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors ${
+              activeView === t.id
+                ? 'bg-emerald-600/20 text-emerald-300'
+                : 'text-gray-400'
+            }`}
+          >
+            <span className="text-base leading-none">{t.icon}</span>
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }
 
+// =============================================================================
+// EXPORT-WRAPPER (?share= & STILLE OWNER-AUSNAHMEREGEL)
+// =============================================================================
+
 export default function TravelPlannerApp({ session, onExitTravel }) {
-  // Login-freier Direkt-Lese-Link (?share=<token>, z. B. für Alexander)
   const shareToken = useMemo(() => {
     try {
       return (new URLSearchParams(window.location.search).get('share') || '').trim();
@@ -2405,9 +2024,6 @@ export default function TravelPlannerApp({ session, onExitTravel }) {
     }
   }, []);
 
-  // Stille Owner-Ausnahmeregel: Kein Umbau des bestehenden Magic-Link-Systems.
-  // Einmaliger Aufruf mit ?owner_key=... speichert den Schlüssel lokal, bereinigt
-  // die URL und erneuert abgelaufene Owner-Sitzungen automatisch im Hintergrund.
   useEffect(() => {
     if (shareToken) return;
     let cancelled = false;
