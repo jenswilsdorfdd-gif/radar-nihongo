@@ -12,6 +12,14 @@ import ReadingDeck from './components/ReadingDeck';
 import ReadingCard from './components/ReadingCard';
 import ParticleCrashcourse from './components/ParticleCrashcourse';
 import FinalExam from './components/FinalExam';
+import TravelPlannerApp from './travel/TravelPlannerApp';
+
+// Prüft, ob die modulare Reiseplaner-Route (/reiseplaner) aktiv ist
+const isTravelPlannerPath = () => {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  return path === '/reiseplaner' || path.startsWith('/reiseplaner/');
+};
 
 // Prüft beim Start, ob der exklusive JP -> DE Prüfer-Zugangslink (?access=jp-de) aktiv ist
 const checkJpDeReviewAccess = () => {
@@ -43,12 +51,31 @@ const checkJpDeReviewAccess = () => {
 };
 
 function App() {
+  // --- MODULARES REISEPLANER-ROUTING (/reiseplaner) ---
+  const [isTravelRoute, setIsTravelRoute] = useState(() => isTravelPlannerPath());
+
   // --- EXKLUSIVER JP -> DE TEST-/PRÜFER-MODUS ---
   const [isJpDeLocked] = useState(() => checkJpDeReviewAccess());
 
   // --- AUTH & CLOUD STATE ---
   const [session, setSession] = useState(null);
-  const [isCloudLoading, setIsCloudLoading] = useState(!isJpDeLocked);
+  const [isCloudLoading, setIsCloudLoading] = useState(!isJpDeLocked && !isTravelPlannerPath());
+
+  // Browser-Navigation (Vor/Zurück) für /reiseplaner synchronisieren
+  useEffect(() => {
+    const handlePopState = () => {
+      setIsTravelRoute(isTravelPlannerPath());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleExitTravelPlanner = () => {
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      window.history.pushState({}, '', '/');
+    }
+    setIsTravelRoute(false);
+  };
 
   // DEV MODE CHECK
   const devModeActive = localStorage.getItem('radarDevMode') === 'true';
@@ -128,6 +155,7 @@ function App() {
   });
 
   useEffect(() => {
+    if (isTravelRoute) return;
     let isMounted = true;
 
     try {
@@ -161,7 +189,7 @@ function App() {
     return () => {
       isMounted = false;
     };
-  }, [dbSourceLang]);
+  }, [dbSourceLang, isTravelRoute]);
 
   // Synchronisation von targetLanguage in den LocalStorage (im Prüfermodus nicht nötig)
   useEffect(() => {
@@ -186,6 +214,21 @@ function App() {
 
   // --- SESSION CHECK & DB FETCH ---
   useEffect(() => {
+    // Im eigenständigen Reiseplaner-Modul (/reiseplaner) nur die Auth-Session halten,
+    // ohne den Sprachlern-Progress oder den JP->DE-Prüfermodus zu beeinflussen
+    if (isTravelRoute) {
+      setIsCloudLoading(false);
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        setSession(session);
+      });
+
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        setSession(session);
+      });
+
+      return () => subscription.unsubscribe();
+    }
+
     // Im exklusiven JP->DE-Prüfermodus komplett ohne Login und ohne Cloud-Überschreibung starten
     if (isJpDeLocked) {
       setTargetLanguage('de');
@@ -230,7 +273,7 @@ function App() {
     });
 
     return () => subscription.unsubscribe();
-  }, [isJpDeLocked]);
+  }, [isJpDeLocked, isTravelRoute]);
 
   const fetchCloudProgress = async (userId) => {
     if (isJpDeLocked) {
@@ -483,6 +526,16 @@ function App() {
     if (code === 'jp' || code === 'jpn') return 'Japanisch';
     return code;
   };
+
+  // Eigenständiger, frei scrollbarer Top-Level-Zweig für das modulare Reiseplaner-Tool (/reiseplaner)
+  if (isTravelRoute) {
+    return (
+      <TravelPlannerApp
+        session={session}
+        onExitTravel={handleExitTravelPlanner}
+      />
+    );
+  }
 
   // Im JP->DE-Prüfermodus strikt auf 'de' verriegeln, sonst gewählte Zielsprache
   const deckTargetLanguage = isJpDeLocked ? 'de' : targetLanguage;
