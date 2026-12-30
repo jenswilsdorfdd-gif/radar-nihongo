@@ -3,9 +3,9 @@
 // Datei: src/travel/TravelMapDashboard.jsx
 // Zweck: Kartenfreies, stressfreies Mobile-Dashboard mit Schnellfilter-Pills
 //        (Flüge, Züge, Fähren, Hotels, Mietwagen, Ziele), Fokus-Detailkarte
-//        mit 1-Klick-Kopieren der Buchungsnummer, Google-Maps-Direktlink,
-//        Offline-Status-Anzeige & direktem Einstieg in den KI-Ziel-Entdecker
-//        (100 % read-only-fähig für Alexanders ?share=-Ansicht)
+//        mit 1-Klick-Kopieren der Buchungsnummer, Buchungssperre (🔒 Sichern /
+//        Sync-Schutz via is_locked), Google-Maps-Direktlink, Offline-Status &
+//        KI-Ziel-Entdecker (100 % read-only-fähig für Alexanders ?share=-Ansicht)
 // =============================================================================
 
 import React, { useMemo, useState } from 'react';
@@ -82,6 +82,8 @@ export default function TravelMapDashboard({
   isReadOnlyGuest = false,
   onEditItem,
   onDeleteItem,
+  onToggleLockItem,
+  lockingItemId = null,
   onExplorePoint,
   onOpenExploreSearch,
   isOffline = false,
@@ -119,6 +121,11 @@ export default function TravelMapDashboard({
     return counts;
   }, [items]);
 
+  const lockedCount = useMemo(
+    () => (items || []).filter((it) => Boolean(it.is_locked)).length,
+    [items]
+  );
+
   const handleCopyBookingRef = async (item) => {
     if (!item?.booking_ref) return;
     try {
@@ -146,7 +153,9 @@ export default function TravelMapDashboard({
           <span>
             {isOffline
               ? '📡 Offline-Modus: Gespeicherte Buchungsnummern & Reisedaten bleiben lesbar.'
-              : '💾 Offline-Sicherung aktiv (Buchungsnummern auch ohne Netz abrufbar)'}
+              : `💾 Offline-Sicherung aktiv${
+                  lockedCount > 0 ? ` • 🔒 ${lockedCount} gesichert` : ''
+                }`}
           </span>
           {offlineCachedAt && (
             <span className="shrink-0 text-[10px] text-gray-500">
@@ -202,7 +211,11 @@ export default function TravelMapDashboard({
 
       {/* STRESSFREI-FOKUS-DETAIL-ANSICHT (NUR FÜR DAS EINE AUSGEWÄHLTE ZIEL / VERKEHRSMITTEL) */}
       {selectedItem && (
-        <div className="rounded-3xl bg-gray-900 border-2 border-emerald-500/60 shadow-2xl overflow-hidden">
+        <div
+          className={`rounded-3xl bg-gray-900 border-2 shadow-2xl overflow-hidden ${
+            selectedItem.is_locked ? 'border-amber-500/60' : 'border-emerald-500/60'
+          }`}
+        >
           <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-950/60 via-gray-900 to-gray-900 border-b border-gray-800 flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <div className="w-11 h-11 rounded-2xl bg-gray-950 border border-emerald-500/40 flex items-center justify-center text-2xl shrink-0">
@@ -216,6 +229,14 @@ export default function TravelMapDashboard({
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-200 border border-gray-700">
                     {(BOOKING_STATUS_OPTIONS.find((s) => s.value === selectedItem.booking_status) || { label: selectedItem.booking_status }).label}
                   </span>
+                  {selectedItem.is_locked && (
+                    <span
+                      title="Diese Buchung ist geprüft und beim Google-Drive-Sync vor Überschreiben geschützt."
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                    >
+                      {isReadOnlyGuest ? '🔒 Geprüft' : '🔒 Gesichert (Sync-Schutz)'}
+                    </span>
+                  )}
                 </div>
                 <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5 leading-snug">
                   {selectedItem.title}
@@ -328,6 +349,30 @@ export default function TravelMapDashboard({
 
             {/* AKTIONS-LEISTE FÜR DIESES ZIEL */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
+              {!isReadOnlyGuest && canEdit && onToggleLockItem && (
+                <button
+                  type="button"
+                  onClick={() => onToggleLockItem(selectedItem)}
+                  disabled={lockingItemId === selectedItem.id}
+                  title={
+                    selectedItem.is_locked
+                      ? 'Sync-Schutz aufheben, damit Google Drive diesen Baustein wieder aktualisieren darf'
+                      : 'Geprüfte Buchung einfrieren: Google-Drive-Sync überspringt diesen Baustein und seinen Beleg künftig'
+                  }
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-extrabold transition-colors disabled:opacity-50 ${
+                    selectedItem.is_locked
+                      ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-500/50 text-amber-200'
+                      : 'bg-emerald-600/25 hover:bg-emerald-600/40 border-emerald-500/50 text-emerald-100'
+                  }`}
+                >
+                  {lockingItemId === selectedItem.id
+                    ? 'Speichert...'
+                    : selectedItem.is_locked
+                    ? '🔓 Gesichert (Entsperren)'
+                    : '🔒 Buchung sichern'}
+                </button>
+              )}
+
               {buildGoogleMapsLink(selectedItem) && (
                 <a
                   href={buildGoogleMapsLink(selectedItem)}
@@ -372,7 +417,13 @@ export default function TravelMapDashboard({
                 <button
                   type="button"
                   onClick={() => onDeleteItem(selectedItem)}
-                  className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-xs font-semibold text-red-300"
+                  disabled={Boolean(selectedItem.is_locked)}
+                  title={
+                    selectedItem.is_locked
+                      ? 'Gesicherte Buchung zuerst entsperren, um sie zu löschen'
+                      : 'Baustein löschen'
+                  }
+                  className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-red-300"
                 >
                   🗑️ Löschen
                 </button>
@@ -426,9 +477,13 @@ export default function TravelMapDashboard({
                   onClick={() => onSelectItem && onSelectItem(isSelected ? null : item)}
                   className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
                     isSelected
-                      ? 'bg-emerald-950/40 border-emerald-500 shadow-lg'
+                      ? item.is_locked
+                        ? 'bg-amber-950/30 border-amber-500 shadow-lg'
+                        : 'bg-emerald-950/40 border-emerald-500 shadow-lg'
                       : item.booking_status === 'cancelled'
                       ? 'bg-gray-900/40 border-red-900/40 opacity-60'
+                      : item.is_locked
+                      ? 'bg-gray-900/90 border-amber-500/30 hover:border-amber-500/60'
                       : 'bg-gray-900/80 border-gray-800 hover:border-gray-700'
                   }`}
                 >
@@ -437,7 +492,7 @@ export default function TravelMapDashboard({
                       {catMeta.icon}
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[10px] font-bold text-gray-500">#{idx + 1}</span>
                         {shortDate && (
                           <span className="text-[10px] font-semibold text-emerald-300">
@@ -447,6 +502,14 @@ export default function TravelMapDashboard({
                         {item.booking_ref && (
                           <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800/60 truncate max-w-[110px]">
                             {item.booking_ref}
+                          </span>
+                        )}
+                        {item.is_locked && (
+                          <span
+                            title="Buchung gesichert (Sync-Schutz aktiv)"
+                            className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-700/50"
+                          >
+                            🔒
                           </span>
                         )}
                       </div>
