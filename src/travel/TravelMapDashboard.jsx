@@ -168,7 +168,7 @@ export default function TravelMapDashboard({
 
       {/* SCHNELLFILTER-PILLS + KI-ZIEL-ENTDECKER (OHNE NEGATIVE MARGINS) */}
       <div className="w-full max-w-full min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="w-full max-w-full min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div className="w-full max-w-full min-w-0 flex flex-wrap items-center gap-1.5 sm:gap-2">
           {QUICK_FILTERS.map((f) => {
             const count = categoryCounts[f.value] || 0;
             const isActive = activeCategory === f.value;
@@ -359,8 +359,8 @@ export default function TravelMapDashboard({
                   disabled={lockingItemId === selectedItem.id}
                   title={
                     selectedItem.is_locked
-                      ? 'Sync-Schutz aufheben, damit Google Drive diesen Baustein wieder aktualisieren darf'
-                      : 'Geprüfte Buchung einfrieren: Google-Drive-Sync überspringt diesen Baustein und seinen Beleg künftig'
+                      ? 'Sync-Schutz aufheben, damit Google Drive diese Station wieder aktualisieren darf'
+                      : 'Geprüfte Buchung einfrieren: Google-Drive-Sync überspringt diese Station und ihren Beleg künftig'
                   }
                   className={`px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-extrabold transition-colors disabled:opacity-50 ${
                     selectedItem.is_locked
@@ -424,7 +424,7 @@ export default function TravelMapDashboard({
                   title={
                     selectedItem.is_locked
                       ? 'Gesicherte Buchung zuerst entsperren, um sie zu löschen'
-                      : 'Baustein löschen'
+                      : 'Station löschen'
                   }
                   className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] sm:text-xs font-semibold text-red-300"
                 >
@@ -436,13 +436,13 @@ export default function TravelMapDashboard({
         </div>
       )}
 
-      {/* KOMPAKTE, SCHNELL TIPPBARE ETAPPEN- / TICKET-AUSWAHL */}
+      {/* KOMPAKTE, SCHNELL TIPPBARE STATIONEN- / TICKET-AUSWAHL */}
       <div className="w-full max-w-full min-w-0 space-y-2">
         <div className="flex items-center justify-between gap-2 px-0.5 sm:px-1 min-w-0">
           <h3 className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-400 truncate">
             {mode === 'tickets'
               ? `Tickets & Nummern (${filteredItems.length})`
-              : `Etappen & Ziele (${filteredItems.length})`}
+              : `Stationen & Ziele (${filteredItems.length})`}
           </h3>
           {selectedItem && (
             <button
@@ -458,7 +458,7 @@ export default function TravelMapDashboard({
         {filteredItems.length === 0 ? (
           <div className="p-5 sm:p-6 rounded-2xl bg-gray-900/70 border border-dashed border-gray-800 text-center space-y-1.5">
             <p className="text-xs sm:text-sm font-semibold text-gray-300">
-              Keine Einträge für diesen Filter
+              Keine Stationen für diesen Filter
             </p>
             <p className="text-[11px] sm:text-xs text-gray-500">
               Wähle „Alle“ oder tippe auf „Ziel & Anreise erkunden“, um ein neues Zwischenziel anzulegen.
