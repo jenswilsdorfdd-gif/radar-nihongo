@@ -115,6 +115,14 @@ function formatMoney(amount, currency = 'EUR') {
   }
 }
 
+function suggestTitleFromDriveFolder(folderName) {
+  return String(folderName || '')
+    .replace(/\s*\(Geteilt\)\s*$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const userId = session.user.id;
   const isOwnerRole = roleRow?.role === 'owner';
@@ -145,6 +153,9 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [editingTripId, setEditingTripId] = useState(null);
   const [tripForm, setTripForm] = useState(EMPTY_TRIP_FORM);
   const [tripSaving, setTripSaving] = useState(false);
+  const [newTripDriveFolderId, setNewTripDriveFolderId] = useState('');
+  const [newTripAutoSync, setNewTripAutoSync] = useState(true);
+  const [autoSuggestedTitle, setAutoSuggestedTitle] = useState('');
 
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState(null);
@@ -335,13 +346,17 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      await loadDriveSourceForTrip(selectedTrip.id);
-      await loadTripDetails(selectedTrip.id);
+      await Promise.all([
+        loadTrips(),
+        loadDriveSourceForTrip(selectedTrip.id),
+        loadTripDetails(selectedTrip.id),
+      ]);
       const res = data?.result || {};
+      const metaHint = res.trip_meta_update?.updated ? ' (Reisedaten aktualisiert)' : '';
       showSuccess(
         `Drive-Sync erfolgreich: ${res.synced_files ?? 0} Dateien geprüft, ${
           res.upserted_items ?? 0
-        } Bausteine aktualisiert.`
+        } Bausteine aktualisiert${metaHint}.`
       );
     } catch (err) {
       showError(err?.message || 'Google-Drive-Sync fehlgeschlagen.');
@@ -368,11 +383,16 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const openCreateTripModal = () => {
     setEditingTripId(null);
     setTripForm(EMPTY_TRIP_FORM);
+    setNewTripDriveFolderId('');
+    setNewTripAutoSync(true);
+    setAutoSuggestedTitle('');
     setTripModalOpen(true);
   };
 
   const openEditTripModal = (trip) => {
     setEditingTripId(trip.id);
+    setNewTripDriveFolderId('');
+    setAutoSuggestedTitle('');
     setTripForm({
       title: trip.title || '',
       destination: trip.destination || '',
@@ -382,6 +402,22 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       status: trip.status || 'planning',
     });
     setTripModalOpen(true);
+  };
+
+  const handleSelectNewTripDriveFolder = (folderId) => {
+    setNewTripDriveFolderId(folderId);
+    if (!folderId) return;
+    const folderObj = driveFolders.find((f) => f.id === folderId);
+    if (!folderObj?.name) return;
+    const suggested = suggestTitleFromDriveFolder(folderObj.name);
+    setTripForm((prev) => {
+      const currentTitle = String(prev.title || '').trim();
+      if (!currentTitle || currentTitle === autoSuggestedTitle) {
+        setAutoSuggestedTitle(suggested);
+        return { ...prev, title: suggested };
+      }
+      return prev;
+    });
   };
 
   const handleSaveTrip = async (e) => {
@@ -394,14 +430,55 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     try {
       if (editingTripId) {
         await updateTrip(editingTripId, tripForm);
+        setTripModalOpen(false);
+        await loadTrips();
         showSuccess('Reise aktualisiert.');
       } else {
         const created = await createTrip(tripForm);
         setSelectedTripId(created.id);
-        showSuccess('Neue Reise angelegt.');
+
+        if (isOwnerRole && newTripDriveFolderId) {
+          const folderObj = driveFolders.find((f) => f.id === newTripDriveFolderId);
+          try {
+            const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+              body: {
+                action: 'sync_trip',
+                trip_id: created.id,
+                drive_folder_id: newTripDriveFolderId,
+                drive_folder_name: folderObj?.name || newTripDriveFolderId,
+                auto_sync_enabled: newTripAutoSync,
+              },
+            });
+            if (error) throw error;
+            if (data?.error) throw new Error(data.error);
+
+            setTripModalOpen(false);
+            await Promise.all([
+              loadTrips(),
+              loadDriveSourceForTrip(created.id),
+              loadTripDetails(created.id),
+            ]);
+            const res = data?.result || {};
+            showSuccess(
+              `Reise angelegt & Drive-Sync abgeschlossen: ${res.synced_files ?? 0} Dateien geprüft, ${
+                res.upserted_items ?? 0
+              } Bausteine übernommen.`
+            );
+          } catch (syncErr) {
+            setTripModalOpen(false);
+            await loadTrips();
+            showError(
+              `Reise wurde angelegt, aber der erste Drive-Sync schlug fehl: ${
+                syncErr?.message || 'Unbekannter Fehler'
+              }`
+            );
+          }
+        } else {
+          setTripModalOpen(false);
+          await loadTrips();
+          showSuccess('Neue Reise angelegt.');
+        }
       }
-      setTripModalOpen(false);
-      await loadTrips();
     } catch (err) {
       showError(err.message);
     } finally {
@@ -1303,6 +1380,72 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             </div>
 
             <form onSubmit={handleSaveTrip} className="space-y-4">
+              {!editingTripId && isOwnerRole && (
+                <div className="p-3.5 rounded-2xl bg-gray-950/90 border border-emerald-500/30 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="block text-xs font-bold text-emerald-300">
+                      Optional: Google-Drive-Ordner direkt verknüpfen
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => loadDriveFolders('travel')}
+                        disabled={driveFoldersLoading}
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
+                          driveFolderMode === 'travel'
+                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                            : 'bg-gray-800 border-gray-700 text-gray-300 hover:bg-gray-700'
+                        }`}
+                      >
+                        Reise-Ordner
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loadDriveFolders('all')}
+                        disabled={driveFoldersLoading}
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
+                          driveFolderMode === 'all'
+                            ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200'
+                            : 'bg-gray-800 border-gray-700 text-gray-300 hover:bg-gray-700'
+                        }`}
+                      >
+                        Alle Ordner
+                      </button>
+                    </div>
+                  </div>
+
+                  <select
+                    value={newTripDriveFolderId}
+                    onChange={(e) => handleSelectNewTripDriveFolder(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="">Ohne Drive-Ordner anlegen...</option>
+                    {driveFolders.map((folder) => (
+                      <option key={folder.id} value={folder.id}>
+                        {folder.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  {newTripDriveFolderId && (
+                    <div className="space-y-1.5">
+                      <label className="flex items-center gap-2 text-[11px] text-gray-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newTripAutoSync}
+                          onChange={(e) => setNewTripAutoSync(e.target.checked)}
+                          className="rounded border-gray-600 bg-gray-900 text-emerald-500 focus:ring-emerald-500"
+                        />
+                        <span>Automatischen Cron-Sync direkt aktivieren</span>
+                      </label>
+                      <p className="text-[11px] text-emerald-200/80">
+                        Start-/Enddatum, Ziel und Bausteine werden beim Speichern automatisch aus den Dokumenten im Ordner gezogen.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-gray-300 mb-1">Reisetitel *</label>
                 <input
@@ -1387,7 +1530,13 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   disabled={tripSaving}
                   className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white"
                 >
-                  {tripSaving ? 'Speichert...' : 'Speichern'}
+                  {tripSaving
+                    ? !editingTripId && newTripDriveFolderId
+                      ? 'Legt an & synchronisiert...'
+                      : 'Speichert...'
+                    : !editingTripId && newTripDriveFolderId
+                    ? 'Anlegen & aus Drive synchronisieren'
+                    : 'Speichern'}
                 </button>
               </div>
             </form>
