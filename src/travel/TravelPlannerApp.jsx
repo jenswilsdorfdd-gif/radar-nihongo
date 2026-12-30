@@ -175,7 +175,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [tripsLoading, setTripsLoading] = useState(true);
   const [selectedTripId, setSelectedTripId] = useState(null);
 
-  // --- BAUSTEINE & FREIGABEN ---
+  // --- STATIONEN & FREIGABEN ---
   const [items, setItems] = useState([]);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [shares, setShares] = useState([]);
@@ -283,7 +283,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     [trips, userId]
   );
 
-  // --- BAUSTEINE & FREIGABEN LADEN (MIT OFFLINE-CACHE) ---
+  // --- STATIONEN & FREIGABEN LADEN (MIT OFFLINE-CACHE) ---
   const loadTripDetails = useCallback(
     async (tripId) => {
       if (!tripId) {
@@ -728,7 +728,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             showSuccess(
               `Reise angelegt & Drive-Sync abgeschlossen: ${res.synced_files ?? 0} Dateien geprüft, ${
                 res.upserted_items ?? 0
-              } Bausteine übernommen.`
+              } Stationen übernommen.`
             );
           } catch (syncErr) {
             setTripModalOpen(false);
@@ -753,7 +753,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   };
 
   const handleDeleteTrip = async (trip) => {
-    if (!window.confirm(`Reise „${trip.title}“ inklusive aller Bausteine wirklich löschen?`)) {
+    if (!window.confirm(`Reise „${trip.title}“ inklusive aller Stationen wirklich löschen?`)) {
       return;
     }
     try {
@@ -766,7 +766,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
-  // --- BAUSTEIN ANLEGEN / BEARBEITEN / LÖSCHEN ---
+  // --- STATION ANLEGEN / BEARBEITEN / LÖSCHEN ---
   const openCreateItemModal = () => {
     setEditingItemId(null);
     setItemForm({
@@ -800,7 +800,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     e.preventDefault();
     if (!selectedTrip) return;
     if (!itemForm.title.trim()) {
-      showError('Bitte einen Titel für den Baustein eingeben.');
+      showError('Bitte einen Titel für die Station eingeben.');
       return;
     }
     setItemSaving(true);
@@ -828,11 +828,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       showSuccess(
         editingItemId
           ? itemForm.is_locked
-            ? 'Baustein aktualisiert & gesichert (🔒 Sync-Schutz aktiv).'
-            : 'Baustein aktualisiert.'
+            ? 'Station aktualisiert & gesichert (🔒 Sync-Schutz aktiv).'
+            : 'Station aktualisiert.'
           : itemForm.is_locked
-          ? 'Baustein hinzugefügt & gesichert (🔒 Sync-Schutz aktiv).'
-          : 'Baustein hinzugefügt.'
+          ? 'Station hinzugefügt & gesichert (🔒 Sync-Schutz aktiv).'
+          : 'Station hinzugefügt.'
       );
       setItemModalOpen(false);
       await loadTripDetails(selectedTrip.id);
@@ -887,11 +887,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       showError('Diese Buchung ist gesichert (🔒). Bitte zuerst entsperren, um sie zu löschen.');
       return;
     }
-    if (!window.confirm(`Baustein „${item.title}“ wirklich löschen?`)) return;
+    if (!window.confirm(`Station „${item.title}“ wirklich löschen?`)) return;
     try {
       await deleteTripItem(item.id);
       if (selectedItemId === item.id) setSelectedItemId(null);
-      showSuccess('Baustein gelöscht.');
+      showSuccess('Station gelöscht.');
       await loadTripDetails(selectedTripId);
     } catch (err) {
       showError(err.message);
@@ -909,7 +909,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const handleAttachExploredInsights = async (itemId, patch) => {
     await updateTripItem(itemId, patch);
     await loadTripDetails(selectedTrip.id);
-    showSuccess('Kurzinfo & Highlights am Baustein gespeichert.');
+    showSuccess('Kurzinfo & Highlights an der Station gespeichert.');
   };
 
   // --- FREIGABEN (SHARES) ---
@@ -993,7 +993,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         setSelectedTripId(result.trip.id);
         await loadTripDetails(result.trip.id);
       }
-      showSuccess(`JSON-Import erfolgreich: ${result.importedCount} Bausteine übernommen.`);
+      showSuccess(`JSON-Import erfolgreich: ${result.importedCount} Stationen übernommen.`);
     } catch (err) {
       showError(err.message || 'JSON konnte nicht importiert werden.');
     } finally {
@@ -1061,7 +1061,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   };
 
   const navTabs = [
-    { id: 'stops', label: 'Etappen', icon: '📍' },
+    { id: 'stops', label: 'Stationen', icon: '📍' },
     { id: 'tickets', label: 'Tickets', icon: '🎫' },
   ];
 
@@ -1151,10 +1151,10 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               <button
                 type="button"
                 onClick={openCreateItemModal}
-                title="Baustein manuell hinzufügen"
+                title="Station manuell hinzufügen"
                 className="px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white shadow"
               >
-                + <span className="hidden sm:inline">Baustein</span>
+                + <span className="hidden sm:inline">Station</span>
               </button>
             )}
             <button
@@ -1232,7 +1232,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
           </div>
         ) : itemsLoading && items.length === 0 ? (
           <div className="p-10 rounded-3xl bg-gray-900 border border-gray-800 text-center text-sm text-gray-400">
-            Bausteine werden geladen...
+            Stationen werden geladen...
           </div>
         ) : (
           <TravelMapDashboard
@@ -1457,7 +1457,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                         <span>Automatischen Cron-Sync direkt aktivieren</span>
                       </label>
                       <p className="text-[11px] text-emerald-200/80">
-                        Start-/Enddatum, Ziel und Bausteine werden beim Speichern automatisch aus den Dokumenten im Ordner gezogen.
+                        Start-/Enddatum, Ziel und Stationen werden beim Speichern automatisch aus den Dokumenten im Ordner gezogen.
                       </p>
                     </div>
                   )}
@@ -1563,14 +1563,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       )}
 
       {/* ===================================================================== */}
-      {/* MODAL: BAUSTEIN ANLEGEN / BEARBEITEN                                  */}
+      {/* MODAL: STATION ANLEGEN / BEARBEITEN                                   */}
       {/* ===================================================================== */}
       {itemModalOpen && (
         <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-xl bg-gray-900 border border-gray-700 rounded-3xl p-6 shadow-2xl my-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-extrabold text-white">
-                {editingItemId ? 'Reise-Baustein bearbeiten' : 'Neuen Baustein hinzufügen'}
+                {editingItemId ? 'Station bearbeiten' : 'Neue Station hinzufügen'}
               </h3>
               <button
                 type="button"
@@ -2091,7 +2091,7 @@ function SharedTripGuestView({ shareToken }) {
 
   const totals = useMemo(() => calculateTripTotals(items), [items]);
   const navTabs = [
-    { id: 'stops', label: 'Etappen', icon: '📍' },
+    { id: 'stops', label: 'Stationen', icon: '📍' },
     { id: 'tickets', label: 'Tickets', icon: '🎫' },
   ];
 
