@@ -226,6 +226,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [driveAutoSyncEnabled, setDriveAutoSyncEnabled] = useState(true);
   const [driveSource, setDriveSource] = useState(null);
   const [driveSyncing, setDriveSyncing] = useState(false);
+  const [quickRefreshing, setQuickRefreshing] = useState(false);
 
   const showSuccess = useCallback((msg) => {
     setBannerError('');
@@ -536,6 +537,55 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       await loadDriveSourceForTrip(selectedTrip.id);
     } finally {
       setDriveSyncing(false);
+    }
+  };
+
+  // --- 1-KLICK-SOFORT-AKTUALISIERUNG IM HEADER (DRIVE-SYNC + DB-REFRESH) ---
+  const handleQuickRefreshTrip = async () => {
+    if (!selectedTrip || quickRefreshing || driveSyncing) return;
+    if (isOffline) {
+      showError('Offline-Modus aktiv – sobald wieder Netz da ist, kannst du neu synchronisieren.');
+      return;
+    }
+
+    setQuickRefreshing(true);
+    try {
+      if (isOwnerRole && driveSource?.drive_folder_id) {
+        const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+          body: {
+            action: 'sync_trip',
+            trip_id: selectedTrip.id,
+            drive_folder_id: driveSource.drive_folder_id,
+            drive_folder_name: driveSource.drive_folder_name || driveSource.drive_folder_id,
+            auto_sync_enabled: driveSource.auto_sync_enabled !== false,
+          },
+        });
+        if (error) throw error;
+        if (data?.error) throw new Error(data.error);
+
+        await Promise.all([
+          loadTrips(),
+          loadDriveSourceForTrip(selectedTrip.id),
+          loadTripDetails(selectedTrip.id),
+        ]);
+        const res = data?.result || {};
+        const metaHint = res.trip_meta_update?.updated ? ' • Kopfdaten aktualisiert' : '';
+        showSuccess(
+          `Reise aktualisiert (Drive: ${res.synced_files ?? 0} Dateien geprüft, ${
+            res.upserted_items ?? 0
+          } Bausteine aktualisiert${metaHint}).`
+        );
+      } else {
+        await Promise.all([loadTrips(), loadTripDetails(selectedTrip.id)]);
+        showSuccess('Reisedaten wurden frisch geladen.');
+      }
+    } catch (err) {
+      showError(err?.message || 'Reisedaten konnten nicht aktualisiert werden.');
+      if (isOwnerRole && selectedTrip?.id) {
+        await loadDriveSourceForTrip(selectedTrip.id);
+      }
+    } finally {
+      setQuickRefreshing(false);
     }
   };
 
@@ -985,6 +1035,31 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
           {/* RECHTE KURZAKTIONEN */}
           <div className="flex items-center gap-1.5 shrink-0">
+            {selectedTrip && (
+              <button
+                type="button"
+                onClick={handleQuickRefreshTrip}
+                disabled={quickRefreshing || driveSyncing}
+                title={
+                  isOwnerRole && driveSource?.drive_folder_id
+                    ? `Jetzt aus Google Drive (${driveSource.drive_folder_name}) & Datenbank aktualisieren`
+                    : 'Reisedaten jetzt aktualisieren'
+                }
+                aria-label="Reisedaten jetzt aktualisieren"
+                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 disabled:opacity-50 border border-cyan-500/40 text-xs font-bold text-cyan-200 flex items-center gap-1.5 transition-colors"
+              >
+                <span
+                  className={`inline-block ${
+                    quickRefreshing || driveSyncing ? 'animate-spin' : ''
+                  }`}
+                >
+                  ↻
+                </span>
+                <span className="hidden sm:inline">
+                  {quickRefreshing || driveSyncing ? 'Lädt...' : 'Aktualisieren'}
+                </span>
+              </button>
+            )}
             {selectedTrip && canEditSelectedTrip && (
               <button
                 type="button"
