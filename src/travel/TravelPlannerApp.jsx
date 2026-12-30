@@ -1,11 +1,13 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b/8.1c: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Haupt-Workspace für /reiseplaner (Reisen, Baustein-Timeline, Kosten,
-//        JSON-Import, Mitreisenden-Freigaben & Owner-Rollenverwaltung)
+//        JSON-Import, Mitreisenden-Freigaben, Owner-Rollenverwaltung,
+//        Google-Drive-Ordner-Sync & stille Owner-Ausnahmeregel)
 // =============================================================================
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { supabase } from '../supabaseClient';
 import TravelAuthGate from './TravelAuthGate';
 import {
   TRAVEL_ROLE_META,
@@ -30,6 +32,8 @@ import {
   calculateTripTotals,
   importTravelJsonToTrip,
 } from './travelApi';
+
+const OWNER_BYPASS_STORAGE_KEY = 'sonar_travel_owner_bypass_key_v1';
 
 const EMPTY_TRIP_FORM = {
   title: '',
@@ -161,6 +165,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [roleForm, setRoleForm] = useState(EMPTY_ROLE_FORM);
   const [roleSaving, setRoleSaving] = useState(false);
 
+  // --- STUFE 8.1c: GOOGLE-DRIVE-ORDNER & AUTO-CRON (EXKLUSIV OWNER) ---
+  const [driveFolders, setDriveFolders] = useState([]);
+  const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
+  const [selectedDriveFolderId, setSelectedDriveFolderId] = useState('');
+  const [driveAutoSyncEnabled, setDriveAutoSyncEnabled] = useState(true);
+  const [driveSource, setDriveSource] = useState(null);
+  const [driveSyncing, setDriveSyncing] = useState(false);
+
   const showSuccess = (msg) => {
     setBannerError('');
     setBannerSuccess(msg);
@@ -235,6 +247,102 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   useEffect(() => {
     loadTripDetails(selectedTripId);
   }, [selectedTripId, loadTripDetails]);
+
+  // --- STUFE 8.1c: DRIVE-QUELLE & ORDNERLISTE (EXKLUSIV OWNER) ---
+  const loadDriveSourceForTrip = useCallback(
+    async (tripId) => {
+      if (!isOwnerRole || !tripId) {
+        setDriveSource(null);
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('travel_drive_sources')
+          .select('*')
+          .eq('trip_id', tripId)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        setDriveSource(data || null);
+        if (data?.drive_folder_id) {
+          setSelectedDriveFolderId(data.drive_folder_id);
+          setDriveAutoSyncEnabled(Boolean(data.auto_sync_enabled));
+        }
+      } catch {
+        setDriveSource(null);
+      }
+    },
+    [isOwnerRole]
+  );
+
+  const loadDriveFolders = useCallback(async () => {
+    if (!isOwnerRole) return;
+    setDriveFoldersLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+        body: { action: 'list_folders' },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      const folders = Array.isArray(data?.folders) ? data.folders : [];
+      setDriveFolders(folders);
+      setSelectedDriveFolderId((prev) => {
+        if (prev) return prev;
+        const preferred =
+          folders.find((f) => String(f.name || '').toLowerCase().includes('urlaub_2027')) ||
+          folders[0];
+        return preferred?.id || '';
+      });
+    } catch (err) {
+      showError(err?.message || 'Google-Drive-Ordner konnten nicht geladen werden.');
+    } finally {
+      setDriveFoldersLoading(false);
+    }
+  }, [isOwnerRole]);
+
+  useEffect(() => {
+    if (!isOwnerRole) return;
+    loadDriveSourceForTrip(selectedTripId);
+  }, [isOwnerRole, selectedTripId, loadDriveSourceForTrip]);
+
+  useEffect(() => {
+    if (!isOwnerRole) return;
+    loadDriveFolders();
+  }, [isOwnerRole, loadDriveFolders]);
+
+  const handleSyncDriveNow = async () => {
+    if (!isOwnerRole || !selectedTrip || !selectedDriveFolderId) return;
+    const folderObj = driveFolders.find((f) => f.id === selectedDriveFolderId);
+    setDriveSyncing(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+        body: {
+          action: 'sync_trip',
+          trip_id: selectedTrip.id,
+          drive_folder_id: selectedDriveFolderId,
+          drive_folder_name:
+            folderObj?.name || driveSource?.drive_folder_name || selectedDriveFolderId,
+          auto_sync_enabled: driveAutoSyncEnabled,
+        },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      await loadDriveSourceForTrip(selectedTrip.id);
+      await loadTripDetails(selectedTrip.id);
+      const res = data?.result || {};
+      showSuccess(
+        `Drive-Sync erfolgreich: ${res.synced_files ?? 0} Dateien geprüft, ${
+          res.upserted_items ?? 0
+        } Bausteine aktualisiert.`
+      );
+    } catch (err) {
+      showError(err?.message || 'Google-Drive-Sync fehlgeschlagen.');
+      await loadDriveSourceForTrip(selectedTrip.id);
+    } finally {
+      setDriveSyncing(false);
+    }
+  };
 
   const canEditSelectedTrip = useMemo(() => {
     if (!selectedTrip) return false;
@@ -820,6 +928,97 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               {/* TAB 1: TIMELINE / BAUSTEINE */}
               {activeSubTab === 'timeline' && (
                 <div className="p-5 sm:p-6 space-y-4">
+                  {/* STUFE 8.1c: GOOGLE-DRIVE-ORDNER & AUTO-CRON (EXKLUSIV OWNER) */}
+                  {isOwnerRole && (
+                    <div className="p-4 rounded-2xl bg-gray-950/90 border border-emerald-500/30 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                            Google-Drive-Ordner & Auto-Cron
+                          </h3>
+                          <p className="text-[11px] text-gray-400">
+                            Ordner für diese Reise zuordnen – der Cronjob synchronisiert Änderungen automatisch.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={loadDriveFolders}
+                          disabled={driveFoldersLoading || driveSyncing}
+                          className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-50 border border-gray-700 text-[11px] font-semibold text-gray-200"
+                        >
+                          {driveFoldersLoading ? 'Lädt Ordner...' : 'Ordner neu laden'}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                        <div className="sm:col-span-8">
+                          <select
+                            value={selectedDriveFolderId}
+                            onChange={(e) => setSelectedDriveFolderId(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-xs text-white focus:outline-none focus:border-emerald-500"
+                          >
+                            <option value="">Google-Drive-Ordner auswählen...</option>
+                            {driveFolders.map((folder) => (
+                              <option key={folder.id} value={folder.id}>
+                                {folder.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-4">
+                          <button
+                            type="button"
+                            onClick={handleSyncDriveNow}
+                            disabled={driveSyncing || !selectedDriveFolderId}
+                            className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white shadow transition-colors"
+                          >
+                            {driveSyncing ? 'Synchronisiere...' : 'Jetzt synchronisieren'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={driveAutoSyncEnabled}
+                            onChange={(e) => setDriveAutoSyncEnabled(e.target.checked)}
+                            className="rounded border-gray-600 bg-gray-900 text-emerald-500 focus:ring-emerald-500"
+                          />
+                          <span>Automatischen Cron-Sync für diesen Ordner aktiv lassen</span>
+                        </label>
+
+                        {driveSource && (
+                          <div className="text-gray-400">
+                            Quelle:{' '}
+                            <strong className="text-gray-200">{driveSource.drive_folder_name}</strong>{' '}
+                            • Status:{' '}
+                            <strong
+                              className={
+                                driveSource.last_sync_status === 'error'
+                                  ? 'text-red-300'
+                                  : driveSource.last_sync_status === 'ok'
+                                  ? 'text-emerald-300'
+                                  : 'text-cyan-300'
+                              }
+                            >
+                              {driveSource.last_sync_status}
+                            </strong>
+                            {driveSource.last_synced_at
+                              ? ` • Stand: ${formatDateTime(driveSource.last_synced_at)}`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
+
+                      {driveSource?.last_sync_error && (
+                        <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] text-red-200">
+                          Letzter Sync-Fehler: {driveSource.last_sync_error}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400">
                       Chronologische Reise-Bausteine
@@ -1607,6 +1806,47 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 }
 
 export default function TravelPlannerApp({ session, onExitTravel }) {
+  // Stille Owner-Ausnahmeregel: Kein Umbau des bestehenden Magic-Link-Systems.
+  // Einmaliger Aufruf mit ?owner_key=... speichert den Schlüssel lokal, bereinigt
+  // die URL und erneuert abgelaufene Owner-Sitzungen automatisch im Hintergrund.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const url = new URL(window.location.href);
+        const keyFromUrl = url.searchParams.get('owner_key');
+        if (keyFromUrl) {
+          localStorage.setItem(OWNER_BYPASS_STORAGE_KEY, keyFromUrl);
+          url.searchParams.delete('owner_key');
+          window.history.replaceState({}, '', url.toString());
+        }
+
+        const savedKey = localStorage.getItem(OWNER_BYPASS_STORAGE_KEY);
+        if (!savedKey) return;
+
+        if (session?.user) return;
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.user || cancelled) return;
+
+        const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+          body: { action: 'owner_session', owner_key: savedKey },
+        });
+        if (error || !data?.email || !data?.email_otp || cancelled) return;
+
+        await supabase.auth.verifyOtp({
+          email: data.email,
+          token: data.email_otp,
+          type: 'email',
+        });
+      } catch {
+        // Bei fehlendem/ungültigem Schlüssel greift unverändert das normale TravelAuthGate
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user]);
+
   return (
     <TravelAuthGate session={session} onExitTravel={onExitTravel}>
       {({ session: authedSession, roleRow, onSignOut }) => (
