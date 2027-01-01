@@ -1,5 +1,5 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1g: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1h: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Mobile-First-Startseite ohne Karten-Ballast mit Schnellfilter-Pills,
 //        Stressfrei-Fokus-Ansicht (Buchungsnummern, klickbare Belege vorne,
@@ -27,6 +27,8 @@ import {
   listTripItems,
   createTripItem,
   updateTripItem,
+  reorderTripItems,
+  resetTripItemsOrder,
   deleteTripItem,
   listTripShares,
   createTripShare,
@@ -307,6 +309,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [syncProgressLabel, setSyncProgressLabel] = useState('');
   const [lockingItemId, setLockingItemId] = useState(null);
   const [openingDocId, setOpeningDocId] = useState(null);
+  const [reorderingItems, setReorderingItems] = useState(false);
 
   const showSuccess = useCallback((msg) => {
     setBannerError('');
@@ -905,9 +908,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       if (editingItemId) {
         await updateTripItem(editingItemId, itemForm);
       } else {
+        const hasManualOrder = items.some((it) => Number(it.sort_order || 0) > 0);
+        const nextSortOrder = hasManualOrder
+          ? Math.max(...items.map((it) => Number(it.sort_order || 0)), 0) + 1
+          : 0;
         const created = await createTripItem({
           ...itemForm,
           trip_id: selectedTrip.id,
+          sort_order: nextSortOrder,
         });
         targetId = created?.id || null;
         setSelectedItemId(targetId);
@@ -978,6 +986,75 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
+  // --- STUFE 8.1h: STATIONEN FLEXIBEL UMORDNEN (SORT_ORDER PERSISTENZ) ---
+  const handleReorderItems = useCallback(
+    async (orderedItems) => {
+      if (!selectedTrip?.id || !canEditSelectedTrip || reorderingItems) return;
+      if (!Array.isArray(orderedItems) || orderedItems.length === 0) return;
+      if (isOffline) {
+        showError('Offline-Modus aktiv – neue Reihenfolge kann erst mit Internetverbindung gespeichert werden.');
+        return;
+      }
+
+      const prevItems = items;
+      const optimisticItems = orderedItems.map((it, idx) => ({
+        ...it,
+        sort_order: idx,
+      }));
+
+      setItems(optimisticItems);
+      saveTripOfflineCache(`trip_${selectedTrip.id}`, { items: optimisticItems });
+      setReorderingItems(true);
+      try {
+        await reorderTripItems(
+          selectedTrip.id,
+          optimisticItems.map((it) => it.id)
+        );
+      } catch (err) {
+        setItems(prevItems);
+        saveTripOfflineCache(`trip_${selectedTrip.id}`, { items: prevItems });
+        showError(err?.message || 'Neue Reihenfolge konnte nicht gespeichert werden.');
+      } finally {
+        setReorderingItems(false);
+      }
+    },
+    [selectedTrip?.id, canEditSelectedTrip, reorderingItems, isOffline, items, showError]
+  );
+
+  const handleResetItemsOrder = useCallback(async () => {
+    if (!selectedTrip?.id || !canEditSelectedTrip || reorderingItems) return;
+    if (isOffline) {
+      showError('Offline-Modus aktiv – Reihenfolge kann erst mit Internetverbindung zurückgesetzt werden.');
+      return;
+    }
+    if (
+      !window.confirm(
+        'Manuelle Reihenfolge aufheben und wieder chronologisch nach Datum sortieren?'
+      )
+    ) {
+      return;
+    }
+
+    setReorderingItems(true);
+    try {
+      await resetTripItemsOrder(selectedTrip.id);
+      await loadTripDetails(selectedTrip.id);
+      showSuccess('Chronologische Reihenfolge wiederhergestellt.');
+    } catch (err) {
+      showError(err?.message || 'Reihenfolge konnte nicht zurückgesetzt werden.');
+    } finally {
+      setReorderingItems(false);
+    }
+  }, [
+    selectedTrip?.id,
+    canEditSelectedTrip,
+    reorderingItems,
+    isOffline,
+    loadTripDetails,
+    showSuccess,
+    showError,
+  ]);
+
   // --- STUFE 8.1g: GESPIEGELTES DOKUMENT ÜBER SIGNIERTE SUPABASE-URL ÖFFNEN ---
   const handleOpenDocument = useCallback(
     async (doc) => {
@@ -1020,7 +1097,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
   // --- KI-ENTDECKER ÜBERNAHME ---
   const handleSaveExploredItem = async (itemPayload) => {
-    const created = await createTripItem(itemPayload);
+    const hasManualOrder = items.some((it) => Number(it.sort_order || 0) > 0);
+    const nextSortOrder = hasManualOrder
+      ? Math.max(...items.map((it) => Number(it.sort_order || 0)), 0) + 1
+      : 0;
+    const created = await createTripItem({
+      ...itemPayload,
+      sort_order: nextSortOrder,
+    });
     await loadTripDetails(selectedTrip.id);
     if (created?.id) setSelectedItemId(created.id);
     showSuccess(`Zwischenziel „${itemPayload.title}“ zur Route hinzugefügt.`);
@@ -1369,6 +1453,9 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             onDeleteItem={handleDeleteItem}
             onToggleLockItem={handleToggleLockItem}
             lockingItemId={lockingItemId}
+            onReorderItems={handleReorderItems}
+            onResetItemsOrder={handleResetItemsOrder}
+            reorderingItems={reorderingItems}
             onOpenDocument={handleOpenDocument}
             openingDocId={openingDocId}
             onExplorePoint={(ctx) => {
