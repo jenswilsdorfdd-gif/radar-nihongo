@@ -1,17 +1,17 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1g/8.1h: Mobile-First Reise-Dashboard
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1g–8.1i: Mobile-First Reise-Dashboard
 // Datei: src/travel/TravelMapDashboard.jsx
 // Zweck: Kartenfreies, stressfreies Mobile-Dashboard (optimiert ab 320–360 px
 //        Viewport-Breite, z. B. Samsung Galaxy S22) mit Schnellfilter-Pills
 //        (Flüge, Züge, Fähren, Hotels, Mietwagen, Ziele), Fokus-Detailkarte
-//        mit 1-Klick-Kopieren der Buchungsnummer, Buchungssperre (🔒 Sichern /
-//        Sync-Schutz via is_locked), klickbaren Buchungsbelegen vorne (bei
-//        DE+JP-Doppelbelegen automatisch nur DE), Flughafen-/QR-Schnellzugriff
-//        (Ticket + Ausweise/QR-Codes mit 1 Klick), personalisierten Alex/Jens-
-//        Badges, direktem Aufruf über signierte Supabase-Storage-URLs (ohne
-//        Google-Drive-Login unterwegs), zentraler Dokumenten- & Ausweis-Liste
+//        mit 1-Klick-Kopieren der Buchungsnummer (inkl. Icon-Blur-Wechsel &
+//        prefers-reduced-motion), Buchungssperre (🔒 Sichern / Sync-Schutz via
+//        is_locked), flexiblem 44×44-px-Sortiermodus (↑/↓), klickbaren
+//        Buchungsbelegen vorne (bei DE+JP-Doppelbelegen automatisch nur DE),
+//        Flughafen-/QR-Schnellzugriff, personalisierten Alex/Jens-Badges,
+//        signierten Supabase-Storage-URLs, zentraler Dokumenten- & Ausweis-Liste
 //        hinten (inkl. DE & JP), Google-Maps-Direktlink, Offline-Status &
-//        KI-Ziel-Entdecker (read-only-fähig für Alexanders ?share=-Ansicht)
+//        KI-Ziel-Entdecker – inkl. Stufe 8.1i UI-/CSS-Design-Feinschliff
 // =============================================================================
 
 import React, { useMemo, useState } from 'react';
@@ -35,6 +35,167 @@ const DOC_FILTER_OPTIONS = [
   { value: 'hotel', label: 'Hotel', icon: '🏨' },
   { value: 'other', label: 'Sonstiges', icon: '📄' },
 ];
+
+// Ergänzende Dashboard-Styles (oklch-Detail-Header-Verlauf & Person/Sprach-Tags)
+const DASHBOARD_UI_STYLES = `
+  .sonar-travel-detail-header {
+    background: linear-gradient(90deg, rgba(6, 78, 59, 0.35), #161e2e 65%);
+    background: linear-gradient(90deg in oklch, oklch(0.42 0.11 162 / 0.34), oklch(0.24 0.03 255 / 0.96) 68%);
+  }
+  .sonar-travel-detail-header-locked {
+    background: linear-gradient(90deg, rgba(120, 53, 15, 0.34), #161e2e 65%);
+    background: linear-gradient(90deg in oklch, oklch(0.48 0.12 72 / 0.30), oklch(0.24 0.03 255 / 0.96) 68%);
+  }
+  .sonar-travel-tag-violet {
+    background-color: rgba(139, 92, 246, 0.20);
+    background-color: oklch(0.66 0.17 295 / 0.22);
+    border-color: oklch(0.74 0.15 295 / 0.42);
+    color: oklch(0.90 0.08 295);
+  }
+  .sonar-travel-tag-sky {
+    background-color: rgba(14, 165, 233, 0.20);
+    background-color: oklch(0.70 0.13 230 / 0.22);
+    border-color: oklch(0.76 0.12 230 / 0.42);
+    color: oklch(0.90 0.07 230);
+  }
+  .sonar-travel-tag-rose {
+    background-color: rgba(244, 63, 94, 0.18);
+    background-color: oklch(0.64 0.18 15 / 0.20);
+    border-color: oklch(0.70 0.16 15 / 0.40);
+    color: oklch(0.89 0.09 15);
+  }
+  .sonar-no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .sonar-no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+`;
+
+// Schlanke Inline-Icons mit an Schriftgewicht angepasster Strichstärke (Regel 5)
+function IconCopy({ className = 'w-3.5 h-3.5', strokeWidth = 2.1 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+
+function IconCheck({ className = 'w-3.5 h-3.5', strokeWidth = 2.5 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+function IconClose({ className = 'w-3.5 h-3.5', strokeWidth = 2.3 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+  );
+}
+
+function IconArrowUp({ className = 'w-4 h-4', strokeWidth = 2.5 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="m18 15-6-6-6 6" />
+    </svg>
+  );
+}
+
+function IconArrowDown({ className = 'w-4 h-4', strokeWidth = 2.5 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function IconArrowsSort({ className = 'w-3.5 h-3.5', strokeWidth = 2.2 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </svg>
+  );
+}
+
+function IconRotateCcw({ className = 'w-3.5 h-3.5', strokeWidth = 2.2 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  );
+}
 
 function formatDateTime(isoString) {
   if (!isoString) return null;
@@ -463,7 +624,7 @@ export default function TravelMapDashboard({
     }
   };
 
-  // Einheitlicher Dokument-Button (nutzt Supabase-Signatur-URL, sobald gespiegelt; sonst Google Drive)
+  // Einheitlicher Dokument-Button (konzentrische Radien + oklch-Tags + Supabase-Signatur-URL)
   const renderDocumentButton = (doc, variant = 'central') => {
     const badge = detectDocBadge(doc);
     const docKey = doc.id || doc.storage_path || doc.url;
@@ -471,31 +632,31 @@ export default function TravelMapDashboard({
     const useSignedSupabase = Boolean(onOpenDocument && doc.storage_path);
 
     let containerClass =
-      'w-full max-w-full min-w-0 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-xl border transition-colors flex items-center justify-between gap-2 text-left disabled:opacity-60';
+      'w-full max-w-full min-w-0 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-[10px] border transition-all flex items-center justify-between gap-2 text-left disabled:opacity-60';
     let titleClass = 'text-[11px] sm:text-xs font-bold text-white truncate';
     let typeBadgeClass =
-      'text-[9px] font-bold px-1.5 py-0.5 rounded bg-gray-800 text-cyan-200 whitespace-nowrap';
+      'text-[9px] font-bold px-1.5 py-0.5 rounded-[6px] sonar-travel-surface-3 border border-white/10 text-cyan-200 whitespace-nowrap';
 
     if (variant === 'front') {
       containerClass +=
-        ' bg-emerald-600/20 hover:bg-emerald-600/35 active:bg-emerald-600/45 border-emerald-500/45';
+        ' sonar-travel-tag-emerald hover:brightness-110 active:brightness-125';
       typeBadgeClass =
-        'text-[9px] font-bold px-1.5 py-0.5 rounded bg-black/35 text-emerald-100 whitespace-nowrap';
+        'text-[9px] font-bold px-1.5 py-0.5 rounded-[6px] bg-black/30 border border-white/10 text-emerald-100 whitespace-nowrap';
     } else if (variant === 'airport_id') {
       containerClass +=
-        ' bg-amber-500/15 hover:bg-amber-500/25 active:bg-amber-500/35 border-amber-500/45';
+        ' sonar-travel-tag-amber hover:brightness-110 active:brightness-125';
       titleClass = 'text-[11px] sm:text-xs font-bold text-amber-100 truncate';
       typeBadgeClass =
-        'text-[9px] font-bold px-1.5 py-0.5 rounded bg-black/35 text-amber-200 whitespace-nowrap';
+        'text-[9px] font-bold px-1.5 py-0.5 rounded-[6px] bg-black/30 border border-white/10 text-amber-100 whitespace-nowrap';
     } else {
       containerClass +=
-        ' bg-gray-950/90 hover:bg-gray-800/90 border-gray-800 hover:border-cyan-500/50';
+        ' bg-[#0c111b] hover:bg-[#161e2e] border-white/10 hover:border-cyan-400/40';
     }
 
     const personBadgeClass =
       badge.person === 'Alex'
-        ? 'text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-100 border border-violet-400/50 whitespace-nowrap'
-        : 'text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-100 border border-sky-400/50 whitespace-nowrap';
+        ? 'text-[9px] font-extrabold px-1.5 py-0.5 rounded-[6px] border sonar-travel-tag-violet whitespace-nowrap'
+        : 'text-[9px] font-extrabold px-1.5 py-0.5 rounded-[6px] border sonar-travel-tag-sky whitespace-nowrap';
 
     const innerContent = (
       <>
@@ -509,10 +670,10 @@ export default function TravelMapDashboard({
           )}
           {badge.lang && (
             <span
-              className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border whitespace-nowrap ${
+              className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-[6px] border whitespace-nowrap ${
                 badge.lang === 'JP'
-                  ? 'bg-rose-950/80 text-rose-200 border-rose-700/60'
-                  : 'bg-emerald-950/80 text-emerald-200 border-emerald-700/60'
+                  ? 'sonar-travel-tag-rose'
+                  : 'sonar-travel-tag-emerald'
               }`}
             >
               {badge.lang}
@@ -564,15 +725,19 @@ export default function TravelMapDashboard({
   const isAirportOrTrainSelected =
     selectedItem && ['flight', 'train'].includes(selectedItem.category);
 
+  const isSelectedRefCopied = Boolean(selectedItem && copiedRefId === selectedItem.id);
+
   return (
     <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-3 sm:space-y-4">
+      <style>{DASHBOARD_UI_STYLES}</style>
+
       {/* OFFLINE-HINWEIS (KOMPAKT FÜR SCHMALE DISPLAYS AB 320 PX) */}
       {(isOffline || offlineCachedAt) && (
         <div
-          className={`w-full max-w-full min-w-0 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border text-[10px] sm:text-[11px] flex items-center justify-between gap-2 ${
+          className={`w-full max-w-full min-w-0 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-[14px] border text-[10px] sm:text-[11px] flex items-center justify-between gap-2 ${
             isOffline
-              ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-              : 'bg-gray-900/70 border-gray-800 text-gray-400'
+              ? 'sonar-travel-tag-amber'
+              : 'sonar-travel-surface-1 border-white/10 text-gray-400'
           }`}
         >
           <span className="min-w-0 truncate">
@@ -590,60 +755,68 @@ export default function TravelMapDashboard({
         </div>
       )}
 
-      {/* SCHNELLFILTER-PILLS + KI-ZIEL-ENTDECKER (OHNE NEGATIVE MARGINS) */}
+      {/* SCHNELLFILTER-PILLS MIT WEICHEN SCROLL-KANTEN (REGEL 6) + KI-ZIEL-ENTDECKER */}
       <div className="w-full max-w-full min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="w-full max-w-full min-w-0 flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {QUICK_FILTERS.map((f) => {
-            const count = categoryCounts[f.value] || 0;
-            const isActive = activeCategory === f.value;
-            return (
-              <button
-                key={f.value}
-                type="button"
-                onClick={() => onCategoryChange && onCategoryChange(f.value)}
-                className={`shrink-0 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-bold border transition-all flex items-center gap-1 sm:gap-1.5 ${
-                  isActive
-                    ? 'bg-emerald-600 border-emerald-500 text-white shadow'
-                    : 'bg-gray-900 border-gray-800 text-gray-300 hover:border-gray-700'
-                }`}
-              >
-                <span>{f.icon}</span>
-                <span>{f.label}</span>
-                {count > 0 && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                      isActive ? 'bg-black/25 text-white' : 'bg-gray-800 text-gray-400'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="w-full max-w-full min-w-0 overflow-x-auto sm:overflow-visible sonar-no-scrollbar sonar-scroll-fade-x sm:[mask-image:none] sm:[-webkit-mask-image:none]">
+          <div className="inline-flex sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 px-2 sm:px-0 py-0.5">
+            {QUICK_FILTERS.map((f) => {
+              const count = categoryCounts[f.value] || 0;
+              const isActive = activeCategory === f.value;
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  onClick={() => onCategoryChange && onCategoryChange(f.value)}
+                  className={`shrink-0 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-bold border transition-all flex items-center gap-1 sm:gap-1.5 ${
+                    isActive
+                      ? 'sonar-travel-btn-primary border-white/20 text-white'
+                      : 'sonar-travel-surface-1 border-white/10 text-gray-300 hover:bg-[#161e2e] hover:border-white/20'
+                  }`}
+                >
+                  <span>{f.icon}</span>
+                  <span>{f.label}</span>
+                  {count > 0 && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                        isActive ? 'bg-black/25 text-white' : 'bg-white/[0.07] text-gray-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {!isReadOnlyGuest && canEdit && onOpenExploreSearch && (
           <button
             type="button"
             onClick={onOpenExploreSearch}
-            className="w-full sm:w-auto shrink-0 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-[11px] sm:text-xs font-bold text-cyan-200 transition-colors text-center"
+            className="w-full sm:w-auto shrink-0 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-[12px] sonar-travel-tag-cyan hover:brightness-110 border text-[11px] sm:text-xs font-bold transition-all text-center"
           >
             ✨ Ziel & Anreise erkunden
           </button>
         )}
       </div>
 
-      {/* STRESSFREI-FOKUS-DETAIL-ANSICHT (AUSBRUCHSSICHER AUF 320–360 PX) */}
+      {/* STRESSFREI-FOKUS-DETAIL-ANSICHT (SURFACE LEVEL 2 + KONZENTRISCHE ECKEN) */}
       {selectedItem && (
         <div
-          className={`w-full max-w-full min-w-0 rounded-2xl sm:rounded-3xl bg-gray-900 border-2 shadow-2xl overflow-hidden ${
-            selectedItem.is_locked ? 'border-amber-500/60' : 'border-emerald-500/60'
+          className={`w-full max-w-full min-w-0 rounded-[22px] sm:rounded-[24px] sonar-travel-surface-2 border overflow-hidden ${
+            selectedItem.is_locked ? 'border-amber-400/50' : 'border-emerald-400/45'
           }`}
         >
-          <div className="p-3 sm:p-5 bg-gradient-to-r from-emerald-950/60 via-gray-900 to-gray-900 border-b border-gray-800 flex items-start justify-between gap-2 sm:gap-3">
+          <div
+            className={`p-3 sm:p-5 border-b border-white/10 flex items-start justify-between gap-2 sm:gap-3 ${
+              selectedItem.is_locked
+                ? 'sonar-travel-detail-header-locked'
+                : 'sonar-travel-detail-header'
+            }`}
+          >
             <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
-              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gray-950 border border-emerald-500/40 flex items-center justify-center text-xl sm:text-2xl shrink-0">
+              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] bg-[#0c111b] border border-white/15 flex items-center justify-center text-xl sm:text-2xl shrink-0">
                 {(ITEM_CATEGORY_OPTIONS.find((c) => c.value === selectedItem.category) || { icon: '🧳' }).icon}
               </div>
               <div className="min-w-0 flex-1">
@@ -651,13 +824,13 @@ export default function TravelMapDashboard({
                   <span className="text-[10px] sm:text-[11px] font-bold uppercase text-emerald-300">
                     {(ITEM_CATEGORY_OPTIONS.find((c) => c.value === selectedItem.category) || { label: selectedItem.category }).label}
                   </span>
-                  <span className="text-[10px] px-1.5 sm:px-2 py-0.5 rounded-full bg-gray-800 text-gray-200 border border-gray-700">
+                  <span className="text-[10px] px-1.5 sm:px-2 py-0.5 rounded-full sonar-travel-surface-3 text-gray-200 border border-white/10">
                     {(BOOKING_STATUS_OPTIONS.find((s) => s.value === selectedItem.booking_status) || { label: selectedItem.booking_status }).label}
                   </span>
                   {selectedItem.is_locked && (
                     <span
                       title="Diese Buchung ist geprüft und beim Google-Drive-Sync vor Überschreiben geschützt."
-                      className="text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                      className="text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full border sonar-travel-tag-amber"
                     >
                       {isReadOnlyGuest ? '🔒 Geprüft' : '🔒 Gesichert'}
                     </span>
@@ -678,16 +851,16 @@ export default function TravelMapDashboard({
               type="button"
               onClick={() => onSelectItem && onSelectItem(null)}
               aria-label="Fokus-Ansicht schließen"
-              className="shrink-0 px-2 sm:px-2.5 py-1 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-300"
+              className="shrink-0 min-w-[34px] min-h-[34px] rounded-[10px] sonar-travel-surface-3 hover:bg-[#25324a] border border-white/10 text-gray-300 hover:text-white flex items-center justify-center transition-colors"
             >
-              ✕
+              <IconClose className="w-3.5 h-3.5" strokeWidth={2.3} />
             </button>
           </div>
 
           <div className="p-3 sm:p-5 space-y-3 sm:space-y-4">
-            {/* PROMINENTE BUCHUNGSNUMMER + PREIS */}
+            {/* PROMINENTE BUCHUNGSNUMMER (KOPIEREN -> CHECK MIT ICON-BLUR) + PREIS */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-              <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gray-950 border border-cyan-500/40 flex items-center justify-between gap-2 min-w-0">
+              <div className="p-2.5 sm:p-3.5 rounded-[14px] bg-[#0c111b] border border-cyan-400/35 flex items-center justify-between gap-2 min-w-0">
                 <div className="min-w-0 flex-1">
                   <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-cyan-300 font-bold">
                     Buchungsnummer / Ref.
@@ -700,14 +873,27 @@ export default function TravelMapDashboard({
                   <button
                     type="button"
                     onClick={() => handleCopyBookingRef(selectedItem)}
-                    className="shrink-0 px-2.5 sm:px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-[11px] sm:text-xs font-bold text-white"
+                    aria-label={isSelectedRefCopied ? 'Buchungsnummer kopiert' : 'Buchungsnummer kopieren'}
+                    className={`shrink-0 min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-[10px] border border-white/15 text-[11px] sm:text-xs font-bold text-white flex items-center gap-1.5 transition-all ${
+                      isSelectedRefCopied ? 'sonar-travel-btn-primary' : 'sonar-travel-btn-cyan'
+                    }`}
                   >
-                    {copiedRefId === selectedItem.id ? 'Kopiert ✓' : 'Kopieren'}
+                    <span
+                      key={isSelectedRefCopied ? 'copied' : 'copy'}
+                      className="sonar-icon-swap sonar-icon-swap-enter"
+                    >
+                      {isSelectedRefCopied ? (
+                        <IconCheck className="w-3.5 h-3.5" strokeWidth={2.5} />
+                      ) : (
+                        <IconCopy className="w-3.5 h-3.5" strokeWidth={2.1} />
+                      )}
+                    </span>
+                    <span>{isSelectedRefCopied ? 'Kopiert' : 'Kopieren'}</span>
                   </button>
                 )}
               </div>
 
-              <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2 min-w-0">
+              <div className="p-2.5 sm:p-3.5 rounded-[14px] bg-[#0c111b] border border-white/10 flex items-center justify-between gap-2 min-w-0">
                 <div className="min-w-0">
                   <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-gray-400 font-bold">
                     Preis / Kosten
@@ -724,10 +910,10 @@ export default function TravelMapDashboard({
             {/* STUFE 8.1f/8.1g: FLUGHAFEN- / GATE-SCHNELLZUGRIFF ODER KLICKBARER BELEG VORNE */}
             {(selectedItemFrontDocs.length > 0 || isAirportOrTrainSelected) && (
               <div
-                className={`p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border space-y-2 min-w-0 ${
+                className={`p-2.5 sm:p-3.5 rounded-[14px] border space-y-2 min-w-0 ${
                   isAirportOrTrainSelected
-                    ? 'bg-cyan-950/30 border-cyan-500/40'
-                    : 'bg-gray-950/90 border-emerald-500/35'
+                    ? 'bg-[#0c111b] border-cyan-400/30'
+                    : 'bg-[#0c111b] border-emerald-400/30'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 min-w-0">
@@ -760,7 +946,7 @@ export default function TravelMapDashboard({
 
                 {/* 2. Bei Flügen/Zügen zusätzlich Ausweise & QR-Codes mit 1 Klick */}
                 {isAirportOrTrainSelected && (
-                  <div className="pt-1.5 border-t border-cyan-500/20 space-y-1.5">
+                  <div className="pt-2 border-t border-white/10 space-y-1.5">
                     {airportIdentityAndQrDocs.length > 0 ? (
                       <>
                         <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-200/90">
@@ -783,7 +969,7 @@ export default function TravelMapDashboard({
             )}
 
             {/* ROUTE & ZEITEN */}
-            <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gray-950/80 border border-gray-800 space-y-1.5 sm:space-y-2 text-[11px] sm:text-xs min-w-0">
+            <div className="p-2.5 sm:p-3.5 rounded-[14px] bg-[#0c111b] border border-white/10 space-y-1.5 sm:space-y-2 text-[11px] sm:text-xs min-w-0">
               {(selectedItem.location_from || selectedItem.location_to) && (
                 <div className="flex items-start gap-2 min-w-0">
                   <span className="text-gray-500 shrink-0">Route:</span>
@@ -802,7 +988,7 @@ export default function TravelMapDashboard({
                 </div>
               )}
               {selectedItem.notes && (
-                <div className="pt-1.5 border-t border-gray-800/80 text-gray-300 whitespace-pre-line break-words [overflow-wrap:anywhere] leading-relaxed">
+                <div className="pt-1.5 border-t border-white/10 text-gray-300 whitespace-pre-line break-words [overflow-wrap:anywhere] leading-relaxed">
                   {selectedItem.notes}
                 </div>
               )}
@@ -810,7 +996,7 @@ export default function TravelMapDashboard({
 
             {/* GESPEICHERTE KI-HIGHLIGHTS & ANREISE-INFOS (FALLS VORHANDEN) */}
             {selectedItem.ai_insights && (
-              <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-emerald-950/25 border border-emerald-500/30 space-y-2 min-w-0">
+              <div className="p-2.5 sm:p-3.5 rounded-[14px] bg-[#0c111b] border border-emerald-400/25 space-y-2 min-w-0">
                 <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-300">
                   ✨ Ziel-Kurzinfo & Highlights
                 </p>
@@ -825,7 +1011,7 @@ export default function TravelMapDashboard({
                       {selectedItem.ai_insights.highlights.map((hl, idx) => (
                         <li
                           key={idx}
-                          className="text-[11px] sm:text-xs text-gray-300 bg-gray-950/70 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 border border-gray-800 break-words"
+                          className="text-[11px] sm:text-xs text-gray-300 sonar-travel-surface-1 rounded-[10px] px-2.5 sm:px-3 py-1.5 sm:py-2 border border-white/10 break-words"
                         >
                           <strong className="text-white">{hl.title}:</strong> {hl.description}
                         </li>
@@ -847,17 +1033,25 @@ export default function TravelMapDashboard({
                       ? 'Sync-Schutz aufheben, damit Google Drive diese Station wieder aktualisieren darf'
                       : 'Geprüfte Buchung einfrieren: Google-Drive-Sync überspringt diese Station und ihren Beleg künftig'
                   }
-                  className={`px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-extrabold transition-colors disabled:opacity-50 ${
+                  className={`min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-[10px] border text-[11px] sm:text-xs font-extrabold transition-all disabled:opacity-50 flex items-center gap-1.5 ${
                     selectedItem.is_locked
-                      ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-500/50 text-amber-200'
-                      : 'bg-emerald-600/25 hover:bg-emerald-600/40 border-emerald-500/50 text-emerald-100'
+                      ? 'sonar-travel-tag-amber hover:brightness-110'
+                      : 'sonar-travel-tag-emerald hover:brightness-110'
                   }`}
                 >
-                  {lockingItemId === selectedItem.id
-                    ? 'Speichert...'
-                    : selectedItem.is_locked
-                    ? '🔓 Gesichert (Entsperren)'
-                    : '🔒 Buchung sichern'}
+                  <span
+                    key={selectedItem.is_locked ? 'locked' : 'unlocked'}
+                    className="sonar-icon-swap sonar-icon-swap-enter"
+                  >
+                    {selectedItem.is_locked ? '🔓' : '🔒'}
+                  </span>
+                  <span>
+                    {lockingItemId === selectedItem.id
+                      ? 'Speichert...'
+                      : selectedItem.is_locked
+                      ? 'Gesichert (Entsperren)'
+                      : 'Buchung sichern'}
+                  </span>
                 </button>
               )}
 
@@ -866,7 +1060,7 @@ export default function TravelMapDashboard({
                   href={buildGoogleMapsLink(selectedItem)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] sm:text-xs font-bold text-gray-100"
+                  className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-[10px] sonar-travel-surface-3 hover:bg-[#25324a] border border-white/10 text-[11px] sm:text-xs font-bold text-gray-100 inline-flex items-center transition-colors"
                 >
                   🗺️ Google Maps
                 </a>
@@ -885,7 +1079,7 @@ export default function TravelMapDashboard({
                       itemToAttach: selectedItem,
                     })
                   }
-                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-[11px] sm:text-xs font-bold text-cyan-200"
+                  className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-[10px] sonar-travel-tag-cyan hover:brightness-110 border text-[11px] sm:text-xs font-bold transition-all"
                 >
                   ✨ Anreise & Highlights
                 </button>
@@ -895,7 +1089,7 @@ export default function TravelMapDashboard({
                 <button
                   type="button"
                   onClick={() => onEditItem(selectedItem)}
-                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-[11px] sm:text-xs font-semibold text-gray-200"
+                  className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-[10px] sonar-travel-surface-3 hover:bg-[#25324a] border border-white/10 text-[11px] sm:text-xs font-semibold text-gray-200 transition-colors"
                 >
                   ✏️ Bearbeiten
                 </button>
@@ -911,7 +1105,7 @@ export default function TravelMapDashboard({
                       ? 'Gesicherte Buchung zuerst entsperren, um sie zu löschen'
                       : 'Station löschen'
                   }
-                  className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] sm:text-xs font-semibold text-red-300"
+                  className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-[10px] sonar-travel-tag-red border hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] sm:text-xs font-semibold transition-all"
                 >
                   🗑️ Löschen
                 </button>
@@ -923,7 +1117,7 @@ export default function TravelMapDashboard({
 
       {/* STUFE 8.1f/8.1g: ZENTRALE TICKET-, BELEG- & AUSWEIS-LISTE HINTEN (INKL. DE & JP + SUPABASE-SPIEGEL) */}
       {mode === 'tickets' && (
-        <div className="w-full max-w-full min-w-0 rounded-2xl bg-gray-900/90 border border-gray-800 p-2.5 sm:p-4 space-y-2.5 sm:space-y-3">
+        <div className="w-full max-w-full min-w-0 rounded-[20px] sonar-travel-surface-1 border border-white/10 p-2.5 sm:p-4 space-y-2.5 sm:space-y-3">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <h3 className="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-cyan-300 truncate">
               📂 Tickets, Belege & Ausweise ({allDocuments.length})
@@ -935,49 +1129,51 @@ export default function TravelMapDashboard({
             </span>
           </div>
 
-          {/* KOMPAKTE KATEGORIE-PILLS FÜR SCHNELLES FINDEN AM SMARTPHONE */}
+          {/* KOMPAKTE KATEGORIE-PILLS MIT WEICHER SCROLL-KANTE (REGEL 6) */}
           {allDocuments.length > 0 && (
-            <div className="w-full max-w-full min-w-0 flex flex-wrap items-center gap-1.5">
-              {DOC_FILTER_OPTIONS.map((df) => {
-                const cnt = docFilterCounts[df.value] || 0;
-                if (df.value !== 'all' && df.value !== 'airport_id' && cnt === 0) {
-                  return null;
-                }
-                const active = docCategoryFilter === df.value;
-                return (
-                  <button
-                    key={df.value}
-                    type="button"
-                    onClick={() => setDocCategoryFilter(df.value)}
-                    className={`shrink-0 px-2 sm:px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border transition-colors flex items-center gap-1 ${
-                      active
-                        ? 'bg-cyan-600 border-cyan-500 text-white'
-                        : 'bg-gray-950 border-gray-800 text-gray-300 hover:border-gray-700'
-                    }`}
-                  >
-                    <span>{df.icon}</span>
-                    <span>{df.label}</span>
-                    <span
-                      className={`text-[9px] px-1 rounded-full ${
-                        active ? 'bg-black/25 text-white' : 'bg-gray-800 text-gray-400'
+            <div className="w-full max-w-full min-w-0 overflow-x-auto sm:overflow-visible sonar-no-scrollbar sonar-scroll-fade-x sm:[mask-image:none] sm:[-webkit-mask-image:none]">
+              <div className="inline-flex sm:flex sm:flex-wrap items-center gap-1.5 px-2 sm:px-0 py-0.5">
+                {DOC_FILTER_OPTIONS.map((df) => {
+                  const cnt = docFilterCounts[df.value] || 0;
+                  if (df.value !== 'all' && df.value !== 'airport_id' && cnt === 0) {
+                    return null;
+                  }
+                  const active = docCategoryFilter === df.value;
+                  return (
+                    <button
+                      key={df.value}
+                      type="button"
+                      onClick={() => setDocCategoryFilter(df.value)}
+                      className={`shrink-0 px-2 sm:px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border transition-all flex items-center gap-1 ${
+                        active
+                          ? 'sonar-travel-btn-cyan border-white/20 text-white'
+                          : 'bg-[#0c111b] border-white/10 text-gray-300 hover:border-white/20'
                       }`}
                     >
-                      {cnt}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span>{df.icon}</span>
+                      <span>{df.label}</span>
+                      <span
+                        className={`text-[9px] px-1 rounded-full ${
+                          active ? 'bg-black/25 text-white' : 'bg-white/[0.07] text-gray-400'
+                        }`}
+                      >
+                        {cnt}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {allDocuments.length === 0 ? (
-            <div className="p-3.5 sm:p-4 rounded-xl bg-gray-950/70 border border-dashed border-gray-800 text-center">
+            <div className="p-3.5 sm:p-4 rounded-[12px] bg-[#0c111b] border border-dashed border-white/15 text-center">
               <p className="text-[11px] sm:text-xs text-gray-400">
                 Noch keine verknüpften PDFs geladen. Tippe oben auf „Aktualisieren“, um alle Tickets, Hotelbelege & Ausweise aus Google Drive in Supabase zu spiegeln.
               </p>
             </div>
           ) : filteredCentralDocs.length === 0 ? (
-            <div className="p-3.5 sm:p-4 rounded-xl bg-gray-950/70 border border-dashed border-gray-800 text-center">
+            <div className="p-3.5 sm:p-4 rounded-[12px] bg-[#0c111b] border border-dashed border-white/15 text-center">
               <p className="text-[11px] sm:text-xs text-gray-400">
                 {docCategoryFilter === 'airport_id'
                   ? 'Noch keine Ausweise oder QR-Codes im Drive-Ordner hinterlegt.'
@@ -1007,7 +1203,7 @@ export default function TravelMapDashboard({
             {mode === 'stops' && hasManualOrder && !reorderActive && (
               <span
                 title="Manuelle Reihenfolge aktiv"
-                className="shrink-0 text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 whitespace-nowrap"
+                className="shrink-0 text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-full border sonar-travel-tag-amber whitespace-nowrap"
               >
                 ↕️ Angepasst
               </span>
@@ -1025,13 +1221,23 @@ export default function TravelMapDashboard({
                     ? 'Sortieren-Modus beenden'
                     : 'Stationen flexibel umordnen (z. B. bei Taifun oder Umplanung)'
                 }
-                className={`px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold border transition-colors whitespace-nowrap disabled:opacity-45 ${
+                className={`px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold border transition-all whitespace-nowrap disabled:opacity-45 flex items-center gap-1 ${
                   reorderActive
-                    ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400 text-white shadow'
-                    : 'bg-gray-900 hover:bg-gray-800 border-amber-500/45 text-amber-200'
+                    ? 'sonar-travel-btn-primary border-white/20 text-white'
+                    : 'sonar-travel-tag-amber hover:brightness-110'
                 }`}
               >
-                {reorderActive ? '✓ Fertig' : '↕️ Sortieren'}
+                <span
+                  key={reorderActive ? 'reorder-done' : 'reorder-idle'}
+                  className="sonar-icon-swap sonar-icon-swap-enter"
+                >
+                  {reorderActive ? (
+                    <IconCheck className="w-3 h-3" strokeWidth={2.6} />
+                  ) : (
+                    <IconArrowsSort className="w-3 h-3" strokeWidth={2.2} />
+                  )}
+                </span>
+                <span>{reorderActive ? 'Fertig' : 'Sortieren'}</span>
               </button>
             )}
 
@@ -1039,7 +1245,7 @@ export default function TravelMapDashboard({
               <button
                 type="button"
                 onClick={() => onSelectItem && onSelectItem(null)}
-                className="shrink-0 text-[10px] sm:text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
+                className="shrink-0 text-[10px] sm:text-[11px] text-cyan-300 hover:text-cyan-200 font-semibold transition-colors"
               >
                 Schließen
               </button>
@@ -1049,9 +1255,9 @@ export default function TravelMapDashboard({
 
         {/* STUFE 8.1h: INFO- & RESET-LEISTE IM SORTIEREN-MODUS */}
         {reorderActive && (
-          <div className="w-full max-w-full min-w-0 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-amber-500/10 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="w-full max-w-full min-w-0 p-2.5 sm:p-3 rounded-[16px] sonar-travel-tag-amber border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <p className="text-[11px] sm:text-xs text-amber-100 leading-snug min-w-0">
-              <strong className="text-amber-300">↕️ Sortier-Modus aktiv:</strong>{' '}
+              <strong className="text-amber-200">↕️ Sortier-Modus aktiv:</strong>{' '}
               Tippe <span className="font-bold">↑</span> oder <span className="font-bold">↓</span>, um Stationen flexibel umzuordnen.
               {reorderingItems ? ' Speichert...' : ' Jede Änderung wird sofort gesichert.'}
             </p>
@@ -1060,9 +1266,10 @@ export default function TravelMapDashboard({
                 type="button"
                 onClick={onResetItemsOrder}
                 disabled={reorderingItems || isOffline}
-                className="w-full sm:w-auto shrink-0 px-3 py-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 disabled:opacity-45 border border-gray-700 text-[11px] font-bold text-gray-200 whitespace-nowrap"
+                className="w-full sm:w-auto shrink-0 min-h-[36px] px-3 py-1.5 rounded-[10px] sonar-travel-surface-2 hover:bg-[#1d273b] disabled:opacity-45 border border-white/15 text-[11px] font-bold text-gray-100 whitespace-nowrap flex items-center justify-center gap-1.5 transition-colors"
               >
-                ↺ Chronologisch zurücksetzen
+                <IconRotateCcw className="w-3.5 h-3.5" strokeWidth={2.2} />
+                <span>Chronologisch zurücksetzen</span>
               </button>
             )}
           </div>
@@ -1082,14 +1289,14 @@ export default function TravelMapDashboard({
               return (
                 <div
                   key={item.id}
-                  className={`w-full max-w-full min-w-0 overflow-hidden p-2.5 sm:p-3 rounded-xl sm:rounded-2xl border transition-all flex items-center justify-between gap-2 ${
+                  className={`w-full max-w-full min-w-0 overflow-hidden p-2.5 sm:p-3 rounded-[16px] border transition-colors flex items-center justify-between gap-2 ${
                     item.is_locked
-                      ? 'bg-gray-900/95 border-amber-500/40'
-                      : 'bg-gray-900/90 border-gray-700/80'
+                      ? 'sonar-travel-surface-2 border-amber-400/40'
+                      : 'sonar-travel-surface-1 border-white/10'
                   }`}
                 >
                   <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gray-950 border border-gray-800 flex flex-col items-center justify-center shrink-0">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] bg-[#0c111b] border border-white/10 flex flex-col items-center justify-center shrink-0">
                       <span className="text-sm sm:text-base leading-none">{catMeta.icon}</span>
                       <span className="text-[9px] font-extrabold text-amber-300 leading-none mt-0.5">
                         #{idx + 1}
@@ -1126,9 +1333,9 @@ export default function TravelMapDashboard({
                       disabled={isFirst || reorderingItems || isOffline}
                       aria-label={`${item.title} nach oben verschieben`}
                       title="Nach oben"
-                      className="w-11 h-11 rounded-xl bg-gray-800 hover:bg-emerald-600/35 active:bg-emerald-600/50 disabled:opacity-30 disabled:cursor-not-allowed border border-gray-600 hover:border-emerald-400 text-lg font-extrabold text-white flex items-center justify-center transition-colors"
+                      className="w-11 h-11 rounded-[10px] sonar-travel-surface-3 hover:bg-emerald-600/35 active:bg-emerald-600/50 disabled:opacity-30 disabled:cursor-not-allowed border border-white/15 hover:border-emerald-400/70 text-white flex items-center justify-center transition-colors"
                     >
-                      ↑
+                      <IconArrowUp className="w-5 h-5" strokeWidth={2.5} />
                     </button>
                     <button
                       type="button"
@@ -1136,9 +1343,9 @@ export default function TravelMapDashboard({
                       disabled={isLast || reorderingItems || isOffline}
                       aria-label={`${item.title} nach unten verschieben`}
                       title="Nach unten"
-                      className="w-11 h-11 rounded-xl bg-gray-800 hover:bg-emerald-600/35 active:bg-emerald-600/50 disabled:opacity-30 disabled:cursor-not-allowed border border-gray-600 hover:border-emerald-400 text-lg font-extrabold text-white flex items-center justify-center transition-colors"
+                      className="w-11 h-11 rounded-[10px] sonar-travel-surface-3 hover:bg-emerald-600/35 active:bg-emerald-600/50 disabled:opacity-30 disabled:cursor-not-allowed border border-white/15 hover:border-emerald-400/70 text-white flex items-center justify-center transition-colors"
                     >
-                      ↓
+                      <IconArrowDown className="w-5 h-5" strokeWidth={2.5} />
                     </button>
                   </div>
                 </div>
@@ -1146,7 +1353,7 @@ export default function TravelMapDashboard({
             })}
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="p-5 sm:p-6 rounded-2xl bg-gray-900/70 border border-dashed border-gray-800 text-center space-y-1.5">
+          <div className="p-5 sm:p-6 rounded-[18px] sonar-travel-surface-1 border border-dashed border-white/15 text-center space-y-1.5">
             <p className="text-xs sm:text-sm font-semibold text-gray-300">
               Keine Stationen für diesen Filter
             </p>
@@ -1172,20 +1379,20 @@ export default function TravelMapDashboard({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectItem && onSelectItem(isSelected ? null : item)}
-                  className={`w-full max-w-full min-w-0 overflow-hidden text-left p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all flex items-center justify-between gap-2 sm:gap-3 ${
+                  className={`w-full max-w-full min-w-0 overflow-hidden text-left p-2.5 sm:p-3.5 rounded-[16px] border transition-colors flex items-center justify-between gap-2 sm:gap-3 ${
                     isSelected
                       ? item.is_locked
-                        ? 'bg-amber-950/30 border-amber-500 shadow-lg'
-                        : 'bg-emerald-950/40 border-emerald-500 shadow-lg'
+                        ? 'sonar-travel-surface-2 border-amber-400/70'
+                        : 'sonar-travel-surface-2 border-emerald-400/70'
                       : item.booking_status === 'cancelled'
-                      ? 'bg-gray-900/40 border-red-900/40 opacity-60'
+                      ? 'sonar-travel-surface-1 border-red-400/25 opacity-60'
                       : item.is_locked
-                      ? 'bg-gray-900/90 border-amber-500/30 hover:border-amber-500/60'
-                      : 'bg-gray-900/80 border-gray-800 hover:border-gray-700'
+                      ? 'sonar-travel-surface-1 hover:bg-[#161e2e] border-amber-400/30 hover:border-amber-400/55'
+                      : 'sonar-travel-surface-1 hover:bg-[#161e2e] border-white/10 hover:border-white/20'
                   }`}
                 >
                   <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-center text-base sm:text-lg shrink-0">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] bg-[#0c111b] border border-white/10 flex items-center justify-center text-base sm:text-lg shrink-0">
                       {catMeta.icon}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -1197,14 +1404,14 @@ export default function TravelMapDashboard({
                           </span>
                         )}
                         {item.booking_ref && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800/60 truncate max-w-[88px] sm:max-w-[110px]">
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-[6px] border sonar-travel-tag-cyan truncate max-w-[88px] sm:max-w-[110px]">
                             {item.booking_ref}
                           </span>
                         )}
                         {frontDocsCount > 0 && (
                           <span
                             title="Buchungsbeleg / Ticket direkt anklickbar"
-                            className="text-[10px] font-bold px-1 py-0.2 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/50"
+                            className="text-[10px] font-bold px-1 py-0.2 rounded-[6px] border sonar-travel-tag-emerald"
                           >
                             📄
                           </span>
@@ -1212,7 +1419,7 @@ export default function TravelMapDashboard({
                         {item.is_locked && (
                           <span
                             title="Buchung gesichert (Sync-Schutz aktiv)"
-                            className="text-[10px] font-bold px-1 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-700/50"
+                            className="text-[10px] font-bold px-1 py-0.2 rounded-[6px] border sonar-travel-tag-amber"
                           >
                             🔒
                           </span>
