@@ -1,5 +1,5 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1f: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1g: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Mobile-First-Startseite ohne Karten-Ballast mit Schnellfilter-Pills,
 //        Stressfrei-Fokus-Ansicht (Buchungsnummern, klickbare Belege vorne,
@@ -148,6 +148,82 @@ function useOnlineStatus() {
   return isOffline;
 }
 
+// Stufe 8.1g: Mobilsicheres Öffnen gespiegelter Supabase-Dokumente (ohne Pop-up-Blocker auf iOS/Android)
+async function openMirroredTravelDocument({
+  doc,
+  tripId = '',
+  shareToken = '',
+  onError,
+}) {
+  if (!doc) return;
+  const fallbackUrl = doc.url || '';
+
+  // Falls noch nicht in Supabase gespiegelt, direkt über Google Drive öffnen
+  if (!doc.storage_path) {
+    if (fallbackUrl && typeof window !== 'undefined') {
+      window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+    }
+    return;
+  }
+
+  // Tab synchron im Klick-Handler öffnen, damit Safari/Chrome am Smartphone nichts blockieren
+  const previewWin = typeof window !== 'undefined' ? window.open('', '_blank') : null;
+  if (previewWin && previewWin.document) {
+    try {
+      previewWin.document.title = 'Beleg wird geladen...';
+      previewWin.document.body.innerHTML =
+        '<div style="font-family:system-ui,-apple-system,sans-serif;background:#030712;color:#e5e7eb;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;font-size:15px;">Dokument wird sicher aus Supabase geladen...</div>';
+    } catch {
+      // Sicherheitsrestriktion ignorieren
+    }
+  }
+
+  try {
+    const payload = {
+      action: 'get_document_url',
+      storage_path: doc.storage_path,
+    };
+    if (shareToken) {
+      payload.share_token = shareToken;
+    } else if (tripId) {
+      payload.trip_id = tripId;
+    }
+
+    const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+      body: payload,
+    });
+    if (error) throw error;
+    if (data?.error || !data?.signed_url) {
+      throw new Error(data?.error || 'Signierte Dokument-URL nicht verfügbar.');
+    }
+
+    if (previewWin && !previewWin.closed) {
+      previewWin.location.replace(data.signed_url);
+    } else if (typeof window !== 'undefined') {
+      window.location.assign(data.signed_url);
+    }
+  } catch (err) {
+    if (fallbackUrl) {
+      if (previewWin && !previewWin.closed) {
+        previewWin.location.replace(fallbackUrl);
+      } else if (typeof window !== 'undefined') {
+        window.location.assign(fallbackUrl);
+      }
+      return;
+    }
+    if (previewWin && !previewWin.closed) {
+      try {
+        previewWin.close();
+      } catch {
+        // ignorieren
+      }
+    }
+    if (onError) {
+      onError(err?.message || 'Dokument konnte nicht geöffnet werden.');
+    }
+  }
+}
+
 // =============================================================================
 // HAUPT-WORKSPACE (MOBILE-FIRST & MODULAR)
 // =============================================================================
@@ -230,6 +306,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [quickRefreshing, setQuickRefreshing] = useState(false);
   const [syncProgressLabel, setSyncProgressLabel] = useState('');
   const [lockingItemId, setLockingItemId] = useState(null);
+  const [openingDocId, setOpeningDocId] = useState(null);
 
   const showSuccess = useCallback((msg) => {
     setBannerError('');
@@ -524,6 +601,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     let totalEnriched = 0;
     let maxSkippedLocked = 0;
     let linkedDocuments = 0;
+    let mirroredDocuments = 0;
     let metaUpdated = false;
 
     for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -545,6 +623,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       totalEnriched += Number(res.enriched_items || 0);
       maxSkippedLocked = Math.max(maxSkippedLocked, Number(res.skipped_locked || 0));
       linkedDocuments = Math.max(linkedDocuments, Number(res.linked_documents || 0));
+      mirroredDocuments += Number(res.mirrored_documents || 0);
       if (res.trip_meta_update?.updated) metaUpdated = true;
 
       const remaining = Number(res.remaining_docs || 0);
@@ -562,6 +641,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       totalEnriched,
       maxSkippedLocked,
       linkedDocuments,
+      mirroredDocuments,
       metaUpdated,
     };
   };
@@ -570,7 +650,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     const parts = [`${stats.totalSyncedFiles} Dateien geprüft`];
     if (stats.totalUpserted > 0) parts.push(`${stats.totalUpserted} Plan-Zeilen geladen`);
     if (stats.totalEnriched > 0) parts.push(`${stats.totalEnriched} mit Belegen angereichert`);
-    if (stats.linkedDocuments > 0) parts.push(`📄 ${stats.linkedDocuments} Belege verknüpft`);
+    if (stats.mirroredDocuments > 0) {
+      parts.push(`☁️ ${stats.mirroredDocuments} neu in Supabase gespiegelt`);
+    } else if (stats.linkedDocuments > 0) {
+      parts.push(`📄 ${stats.linkedDocuments} Belege verknüpft`);
+    }
     if (stats.maxSkippedLocked > 0) parts.push(`🔒 ${stats.maxSkippedLocked} gesichert übersprungen`);
     if (stats.metaUpdated) parts.push('Kopfdaten aktualisiert');
     return `${prefix}: ${parts.join(' • ')}.`;
@@ -893,6 +977,30 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       setLockingItemId(null);
     }
   };
+
+  // --- STUFE 8.1g: GESPIEGELTES DOKUMENT ÜBER SIGNIERTE SUPABASE-URL ÖFFNEN ---
+  const handleOpenDocument = useCallback(
+    async (doc) => {
+      if (!doc) return;
+      const docKey = doc.id || doc.storage_path || doc.url;
+      if (openingDocId) return;
+      if (isOffline && doc.storage_path) {
+        showError('Offline-Modus aktiv – PDF-Abruf braucht kurz Internet (Buchungsnummern sind offline lesbar).');
+        return;
+      }
+      setOpeningDocId(docKey);
+      try {
+        await openMirroredTravelDocument({
+          doc,
+          tripId: selectedTrip?.id || '',
+          onError: showError,
+        });
+      } finally {
+        setOpeningDocId(null);
+      }
+    },
+    [openingDocId, isOffline, selectedTrip?.id, showError]
+  );
 
   const handleDeleteItem = async (item) => {
     if (item?.is_locked) {
@@ -1261,6 +1369,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             onDeleteItem={handleDeleteItem}
             onToggleLockItem={handleToggleLockItem}
             lockingItemId={lockingItemId}
+            onOpenDocument={handleOpenDocument}
+            openingDocId={openingDocId}
             onExplorePoint={(ctx) => {
               setExploreContext(ctx);
               setExploreOpen(true);
@@ -2053,6 +2163,8 @@ function SharedTripGuestView({ shareToken }) {
   const [trip, setTrip] = useState(null);
   const [items, setItems] = useState([]);
   const [documents, setDocuments] = useState([]);
+  const [openingDocId, setOpeningDocId] = useState(null);
+  const [docErrorMsg, setDocErrorMsg] = useState('');
   const [offlineCachedAt, setOfflineCachedAt] = useState(null);
   const [activeView, setActiveView] = useState('stops'); // 'stops' | 'tickets'
   const [activeCategory, setActiveCategory] = useState('all');
@@ -2116,6 +2228,29 @@ function SharedTripGuestView({ shareToken }) {
   useEffect(() => {
     loadSharedTrip();
   }, [loadSharedTrip]);
+
+  const handleOpenGuestDocument = useCallback(
+    async (doc) => {
+      if (!doc || openingDocId) return;
+      if (isOffline && doc.storage_path) {
+        setDocErrorMsg('Offline-Modus aktiv – PDF-Abruf braucht kurz Internet.');
+        return;
+      }
+      const docKey = doc.id || doc.storage_path || doc.url;
+      setDocErrorMsg('');
+      setOpeningDocId(docKey);
+      try {
+        await openMirroredTravelDocument({
+          doc,
+          shareToken,
+          onError: (msg) => setDocErrorMsg(msg),
+        });
+      } finally {
+        setOpeningDocId(null);
+      }
+    },
+    [openingDocId, isOffline, shareToken]
+  );
 
   const totals = useMemo(() => calculateTripTotals(items), [items]);
   const navTabs = [
@@ -2195,20 +2330,36 @@ function SharedTripGuestView({ shareToken }) {
             <p className="text-xs text-red-200 break-words">{errorMsg}</p>
           </div>
         ) : (
-          <TravelMapDashboard
-            trip={trip}
-            items={items}
-            tripDocuments={documents}
-            activeCategory={activeCategory}
-            onCategoryChange={setActiveCategory}
-            selectedItemId={selectedItemId}
-            onSelectItem={(item) => setSelectedItemId(item ? item.id : null)}
-            canEdit={false}
-            isReadOnlyGuest={true}
-            isOffline={isOffline}
-            offlineCachedAt={offlineCachedAt}
-            mode={activeView}
-          />
+          <>
+            {docErrorMsg && (
+              <div className="mb-2.5 p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-[11px] flex items-center justify-between gap-2">
+                <span className="min-w-0 break-words">⚠️ {docErrorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setDocErrorMsg('')}
+                  className="shrink-0 text-red-300 hover:text-white font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+            <TravelMapDashboard
+              trip={trip}
+              items={items}
+              tripDocuments={documents}
+              activeCategory={activeCategory}
+              onCategoryChange={setActiveCategory}
+              selectedItemId={selectedItemId}
+              onSelectItem={(item) => setSelectedItemId(item ? item.id : null)}
+              canEdit={false}
+              isReadOnlyGuest={true}
+              onOpenDocument={handleOpenGuestDocument}
+              openingDocId={openingDocId}
+              isOffline={isOffline}
+              offlineCachedAt={offlineCachedAt}
+              mode={activeView}
+            />
+          </>
         )}
       </main>
 
