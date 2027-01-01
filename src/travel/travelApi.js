@@ -1,10 +1,10 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b/8.1e: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b/8.1e/8.1h: Modulares Reiseplaner-Tool
 // Datei: src/travel/travelApi.js
 // Zweck: Zentraler Supabase-Daten-Layer gegen das FORCE-RLS-Schema
 //        (travel_user_roles, travel_trips, travel_items, travel_trip_shares),
-//        inkl. Fähren-Kategorie, Karten-Koordinaten, KI-Ziel-Entdecker &
-//        lokalem Offline-Lesecache für unterwegs
+//        inkl. Fähren-Kategorie, Karten-Koordinaten, KI-Ziel-Entdecker,
+//        flexiblem Stationen-Umordnen (sort_order) & lokalem Offline-Lesecache
 // =============================================================================
 
 import { supabase } from '../supabaseClient';
@@ -268,12 +268,14 @@ export async function deleteTrip(tripId) {
 export async function listTripItems(tripId) {
   if (!tripId) return [];
 
+  // Stufe 8.1h: Manuelle Reihenfolge (sort_order) hat Vorrang vor starts_at.
+  // Bei einheitlichem sort_order (z. B. 0) greift automatisch starts_at ASC als Tie-Breaker.
   const { data, error } = await supabase
     .from('travel_items')
     .select('*')
     .eq('trip_id', tripId)
+    .order('sort_order', { ascending: true, nullsFirst: false })
     .order('starts_at', { ascending: true, nullsFirst: false })
-    .order('sort_order', { ascending: true })
     .order('created_at', { ascending: true });
 
   if (error) {
@@ -364,6 +366,44 @@ export async function updateTripItem(itemId, updates) {
   }
 
   return data;
+}
+
+// Stufe 8.1h: Speichert die neue manuelle Reihenfolge (0, 1, 2, ...) gezielt per UPDATE
+// pro Station (FORCE-RLS-konform, ohne andere Spalten anzufassen).
+export async function reorderTripItems(tripId, orderedItemIds = []) {
+  if (!tripId || !Array.isArray(orderedItemIds) || orderedItemIds.length === 0) {
+    return;
+  }
+
+  const results = await Promise.all(
+    orderedItemIds.map((itemId, index) =>
+      supabase
+        .from('travel_items')
+        .update({ sort_order: index })
+        .eq('id', itemId)
+        .eq('trip_id', tripId)
+    )
+  );
+
+  const failed = results.find((res) => res.error);
+  if (failed?.error) {
+    throw new Error(formatDbError(failed.error, 'Neue Reihenfolge konnte nicht gespeichert werden.'));
+  }
+}
+
+// Stufe 8.1h: Setzt alle sort_order-Werte einer Reise auf 0 zurück,
+// sodass wieder die rein chronologische Reihenfolge (starts_at) greift.
+export async function resetTripItemsOrder(tripId) {
+  if (!tripId) return;
+
+  const { error } = await supabase
+    .from('travel_items')
+    .update({ sort_order: 0 })
+    .eq('trip_id', tripId);
+
+  if (error) {
+    throw new Error(formatDbError(error, 'Chronologische Reihenfolge konnte nicht wiederhergestellt werden.'));
+  }
 }
 
 export async function deleteTripItem(itemId) {
