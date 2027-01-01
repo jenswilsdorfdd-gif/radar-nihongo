@@ -1,5 +1,5 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1g: Mobile-First Reise-Dashboard
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1g/8.1h: Mobile-First Reise-Dashboard
 // Datei: src/travel/TravelMapDashboard.jsx
 // Zweck: Kartenfreies, stressfreies Mobile-Dashboard (optimiert ab 320–360 px
 //        Viewport-Breite, z. B. Samsung Galaxy S22) mit Schnellfilter-Pills
@@ -256,6 +256,9 @@ export default function TravelMapDashboard({
   onDeleteItem,
   onToggleLockItem,
   lockingItemId = null,
+  onReorderItems = null,
+  onResetItemsOrder = null,
+  reorderingItems = false,
   onOpenDocument = null,
   openingDocId = null,
   onExplorePoint,
@@ -266,6 +269,43 @@ export default function TravelMapDashboard({
 }) {
   const [copiedRefId, setCopiedRefId] = useState(null);
   const [docCategoryFilter, setDocCategoryFilter] = useState('all');
+  const [isReorderMode, setIsReorderMode] = useState(false);
+
+  const canReorder = Boolean(
+    canEdit && !isReadOnlyGuest && onReorderItems && mode === 'stops' && (items || []).length > 1
+  );
+  const reorderActive = Boolean(isReorderMode && canReorder);
+
+  const hasManualOrder = useMemo(
+    () => (items || []).some((it) => Number(it.sort_order || 0) > 0),
+    [items]
+  );
+
+  const handleToggleReorderMode = () => {
+    if (!canReorder) return;
+    if (!isReorderMode) {
+      if (activeCategory !== 'all' && onCategoryChange) {
+        onCategoryChange('all');
+      }
+      if (selectedItemId && onSelectItem) {
+        onSelectItem(null);
+      }
+      setIsReorderMode(true);
+    } else {
+      setIsReorderMode(false);
+    }
+  };
+
+  const handleMoveItem = (index, direction) => {
+    if (!onReorderItems || reorderingItems || isOffline) return;
+    const list = Array.isArray(items) ? items : [];
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= list.length) return;
+    const next = [...list];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIndex, 0, moved);
+    onReorderItems(next);
+  };
 
   // Zentrale Dokumentenliste (Fallback: aus item.details_json.documents zusammenbauen, falls tripDocuments leer)
   const allDocuments = useMemo(() => {
@@ -958,23 +998,154 @@ export default function TravelMapDashboard({
       {/* KOMPAKTE, SCHNELL TIPPBARE STATIONEN- / TICKET-AUSWAHL */}
       <div className="w-full max-w-full min-w-0 space-y-2">
         <div className="flex items-center justify-between gap-2 px-0.5 sm:px-1 min-w-0">
-          <h3 className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-400 truncate">
-            {mode === 'tickets'
-              ? `Tickets & Nummern (${filteredItems.length})`
-              : `Stationen & Ziele (${filteredItems.length})`}
-          </h3>
-          {selectedItem && (
-            <button
-              type="button"
-              onClick={() => onSelectItem && onSelectItem(null)}
-              className="shrink-0 text-[10px] sm:text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
-            >
-              Schließen
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h3 className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-400 truncate">
+              {mode === 'tickets'
+                ? `Tickets & Nummern (${filteredItems.length})`
+                : `Stationen & Ziele (${reorderActive ? items.length : filteredItems.length})`}
+            </h3>
+            {mode === 'stops' && hasManualOrder && !reorderActive && (
+              <span
+                title="Manuelle Reihenfolge aktiv"
+                className="shrink-0 text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 whitespace-nowrap"
+              >
+                ↕️ Angepasst
+              </span>
+            )}
+          </div>
+
+          <div className="shrink-0 flex items-center gap-1.5">
+            {canReorder && (
+              <button
+                type="button"
+                onClick={handleToggleReorderMode}
+                disabled={isOffline && !reorderActive}
+                title={
+                  reorderActive
+                    ? 'Sortieren-Modus beenden'
+                    : 'Stationen flexibel umordnen (z. B. bei Taifun oder Umplanung)'
+                }
+                className={`px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold border transition-colors whitespace-nowrap disabled:opacity-45 ${
+                  reorderActive
+                    ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400 text-white shadow'
+                    : 'bg-gray-900 hover:bg-gray-800 border-amber-500/45 text-amber-200'
+                }`}
+              >
+                {reorderActive ? '✓ Fertig' : '↕️ Sortieren'}
+              </button>
+            )}
+
+            {selectedItem && !reorderActive && (
+              <button
+                type="button"
+                onClick={() => onSelectItem && onSelectItem(null)}
+                className="shrink-0 text-[10px] sm:text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
+              >
+                Schließen
+              </button>
+            )}
+          </div>
         </div>
 
-        {filteredItems.length === 0 ? (
+        {/* STUFE 8.1h: INFO- & RESET-LEISTE IM SORTIEREN-MODUS */}
+        {reorderActive && (
+          <div className="w-full max-w-full min-w-0 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-amber-500/10 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-[11px] sm:text-xs text-amber-100 leading-snug min-w-0">
+              <strong className="text-amber-300">↕️ Sortier-Modus aktiv:</strong>{' '}
+              Tippe <span className="font-bold">↑</span> oder <span className="font-bold">↓</span>, um Stationen flexibel umzuordnen.
+              {reorderingItems ? ' Speichert...' : ' Jede Änderung wird sofort gesichert.'}
+            </p>
+            {hasManualOrder && onResetItemsOrder && (
+              <button
+                type="button"
+                onClick={onResetItemsOrder}
+                disabled={reorderingItems || isOffline}
+                className="w-full sm:w-auto shrink-0 px-3 py-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 disabled:opacity-45 border border-gray-700 text-[11px] font-bold text-gray-200 whitespace-nowrap"
+              >
+                ↺ Chronologisch zurücksetzen
+              </button>
+            )}
+          </div>
+        )}
+
+        {reorderActive ? (
+          <div className="w-full max-w-full grid grid-cols-1 gap-2">
+            {items.map((item, idx) => {
+              const catMeta = ITEM_CATEGORY_OPTIONS.find((c) => c.value === item.category) || {
+                icon: '🧳',
+                label: item.category,
+              };
+              const shortDate = formatShortDate(item.starts_at);
+              const isFirst = idx === 0;
+              const isLast = idx === items.length - 1;
+
+              return (
+                <div
+                  key={item.id}
+                  className={`w-full max-w-full min-w-0 overflow-hidden p-2.5 sm:p-3 rounded-xl sm:rounded-2xl border transition-all flex items-center justify-between gap-2 ${
+                    item.is_locked
+                      ? 'bg-gray-900/95 border-amber-500/40'
+                      : 'bg-gray-900/90 border-gray-700/80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gray-950 border border-gray-800 flex flex-col items-center justify-center shrink-0">
+                      <span className="text-sm sm:text-base leading-none">{catMeta.icon}</span>
+                      <span className="text-[9px] font-extrabold text-amber-300 leading-none mt-0.5">
+                        #{idx + 1}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {shortDate && (
+                          <span className="text-[10px] font-semibold text-emerald-300">
+                            {shortDate}
+                          </span>
+                        )}
+                        {item.is_locked && (
+                          <span className="text-[10px] font-bold text-amber-300">🔒</span>
+                        )}
+                      </div>
+                      <p className="text-xs sm:text-sm font-bold text-white truncate">
+                        {item.title}
+                      </p>
+                      {(item.location_from || item.location_to) && (
+                        <p className="text-[10px] sm:text-[11px] text-gray-400 truncate">
+                          {item.location_from ? `${item.location_from} → ` : ''}
+                          {item.location_to || ''}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* GROSSE DAUMENTAUGLICHE ↑ / ↓ BUTTONS (44×44 PX FÜR 320–360 PX SMARTPHONES) */}
+                  <div className="shrink-0 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleMoveItem(idx, -1)}
+                      disabled={isFirst || reorderingItems || isOffline}
+                      aria-label={`${item.title} nach oben verschieben`}
+                      title="Nach oben"
+                      className="w-11 h-11 rounded-xl bg-gray-800 hover:bg-emerald-600/35 active:bg-emerald-600/50 disabled:opacity-30 disabled:cursor-not-allowed border border-gray-600 hover:border-emerald-400 text-lg font-extrabold text-white flex items-center justify-center transition-colors"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMoveItem(idx, 1)}
+                      disabled={isLast || reorderingItems || isOffline}
+                      aria-label={`${item.title} nach unten verschieben`}
+                      title="Nach unten"
+                      className="w-11 h-11 rounded-xl bg-gray-800 hover:bg-emerald-600/35 active:bg-emerald-600/50 disabled:opacity-30 disabled:cursor-not-allowed border border-gray-600 hover:border-emerald-400 text-lg font-extrabold text-white flex items-center justify-center transition-colors"
+                    >
+                      ↓
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : filteredItems.length === 0 ? (
           <div className="p-5 sm:p-6 rounded-2xl bg-gray-900/70 border border-dashed border-gray-800 text-center space-y-1.5">
             <p className="text-xs sm:text-sm font-semibold text-gray-300">
               Keine Stationen für diesen Filter
