@@ -1,12 +1,15 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1e: Mobile-First Reise-Dashboard
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1f: Mobile-First Reise-Dashboard
 // Datei: src/travel/TravelMapDashboard.jsx
 // Zweck: Kartenfreies, stressfreies Mobile-Dashboard (optimiert ab 320–360 px
 //        Viewport-Breite, z. B. Samsung Galaxy S22) mit Schnellfilter-Pills
 //        (Flüge, Züge, Fähren, Hotels, Mietwagen, Ziele), Fokus-Detailkarte
 //        mit 1-Klick-Kopieren der Buchungsnummer, Buchungssperre (🔒 Sichern /
-//        Sync-Schutz via is_locked), Google-Maps-Direktlink, Offline-Status &
-//        KI-Ziel-Entdecker (read-only-fähig für Alexanders ?share=-Ansicht)
+//        Sync-Schutz via is_locked), klickbaren Buchungsbelegen vorne (bei
+//        DE+JP-Doppelbelegen automatisch nur DE), Flughafen-/QR-Schnellzugriff
+//        (Ticket + Ausweise/QR-Codes mit 1 Klick), zentraler Dokumenten- &
+//        Ausweis-Liste hinten (inkl. DE & JP), Google-Maps-Direktlink,
+//        Offline-Status & KI-Ziel-Entdecker (read-only-fähig für ?share=)
 // =============================================================================
 
 import React, { useMemo, useState } from 'react';
@@ -20,6 +23,15 @@ const QUICK_FILTERS = [
   { value: 'hotel', label: 'Hotels', icon: '🏨' },
   { value: 'car_rental', label: 'Mietwagen', icon: '🚗' },
   { value: 'activity', label: 'Ziele', icon: '📍' },
+];
+
+const DOC_FILTER_OPTIONS = [
+  { value: 'all', label: 'Alle', icon: '📂' },
+  { value: 'airport_id', label: 'Ausweis & QR', icon: '🪪' },
+  { value: 'flight', label: 'Flug', icon: '✈️' },
+  { value: 'train', label: 'Zug', icon: '🚆' },
+  { value: 'hotel', label: 'Hotel', icon: '🏨' },
+  { value: 'other', label: 'Sonstiges', icon: '📄' },
 ];
 
 function formatDateTime(isoString) {
@@ -73,8 +85,141 @@ function buildGoogleMapsLink(item) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 }
 
+// =============================================================================
+// STUFE 8.1f: SMARTPHONE-TAUGLICHE DOKUMENT-HELPER (VORNE DE, HINTEN ALLE)
+// =============================================================================
+
+function getDocIcon(category) {
+  switch (category) {
+    case 'qr':
+      return '📱';
+    case 'identity':
+      return '🪪';
+    case 'flight':
+      return '✈️';
+    case 'train':
+      return '🚆';
+    case 'ferry':
+      return '⛴️';
+    case 'car_rental':
+      return '🚗';
+    case 'hotel':
+      return '🏨';
+    case 'planning':
+      return '📊';
+    default:
+      return '📄';
+  }
+}
+
+function detectDocBadge(doc) {
+  const nameLower = String(doc?.file_name || doc?.label || '').toLowerCase();
+  const mime = String(doc?.mime_type || '').toLowerCase();
+  let type = 'PDF';
+  if (mime === 'application/vnd.google-apps.spreadsheet' || nameLower.includes('(tabelle)')) {
+    type = 'Sheet';
+  } else if (mime.startsWith('image/') || /\.(png|jpe?g|webp|heic)$/i.test(nameLower)) {
+    type = 'Bild';
+  } else if (mime === 'application/vnd.google-apps.document') {
+    type = 'Doc';
+  } else if (!nameLower.endsWith('.pdf') && !nameLower.includes('pdf') && mime && mime !== 'application/pdf') {
+    type = 'Datei';
+  }
+
+  const lang = doc?.language_tag || (
+    /(japanisch|_jp\b|\(jp\b)/i.test(nameLower)
+      ? 'JP'
+      : /(deutsch|_de\b|\(de\b)/i.test(nameLower)
+      ? 'DE'
+      : null
+  );
+
+  return { lang, type };
+}
+
+// Kürzt Dokumentnamen gezielt für schmale Smartphones (320–360 px) auf den Kern
+function buildShortMobileDocTitle(doc) {
+  let text = String(doc?.label || doc?.file_name || 'Dokument').trim();
+
+  // Technische Suffixe am Ende abschneiden, da sie als saubere Badges rechts stehen
+  text = text
+    .replace(/\s*\((?:DE|JP|EN)?(?:,\s*)?(?:PDF|Bild|Doc|Tabelle|Datei)\)\s*$/i, '')
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/^Flugticket\s+/i, 'Flug ')
+    .replace(/^Zugticket\s+/i, 'Zug ')
+    .replace(/^Zug\s+Hinfahrt\s+/i, 'Zug Hin ')
+    .replace(/^Zug\s+Rückfahrt\s+/i, 'Zug Rück ')
+    .replace(/^Zahlungsbeleg\s+Flug/i, 'Zahlung Flug')
+    .replace(/\s+Hbf\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return text || 'Dokument';
+}
+
+function getAllLinkedDocsForItem(item, tripDocuments = []) {
+  const fromDetails = Array.isArray(item?.details_json?.documents)
+    ? item.details_json.documents
+    : [];
+  const fromTrip = Array.isArray(tripDocuments)
+    ? tripDocuments.filter(
+        (d) =>
+          Array.isArray(d?.linked_item_ids) &&
+          item?.id &&
+          d.linked_item_ids.includes(item.id)
+      )
+    : [];
+
+  const seen = new Set();
+  const merged = [];
+  for (const d of [...fromDetails, ...fromTrip]) {
+    if (!d?.url) continue;
+    const key = d.id || d.url;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(d);
+  }
+  return merged;
+}
+
+// Regel für VORNE (Etappe / Fahrt):
+// 1. Gibt es deutsche UND japanische Version -> vorne NUR die deutsche Version verlinken.
+// 2. Gibt es E-Ticket UND Zahlungsbeleg -> vorne Zahlungsbeleg ausblenden (bleibt hinten).
+function selectPrimaryFrontDocs(rawDocs = []) {
+  if (!Array.isArray(rawDocs) || rawDocs.length === 0) return [];
+
+  let list = [...rawDocs];
+
+  const hasGerman = list.some((d) => {
+    const { lang } = detectDocBadge(d);
+    return lang === 'DE';
+  });
+  const hasJapanese = list.some((d) => {
+    const { lang } = detectDocBadge(d);
+    return lang === 'JP';
+  });
+
+  if (hasGerman && hasJapanese) {
+    list = list.filter((d) => detectDocBadge(d).lang !== 'JP');
+  }
+
+  const hasRealFlightTicket = list.some((d) => {
+    const n = String(d?.file_name || d?.label || '').toLowerCase();
+    return n.includes('e-ticket') || n.includes('eticket') || (d.category === 'flight' && !n.includes('zahlung'));
+  });
+  if (hasRealFlightTicket) {
+    list = list.filter((d) => {
+      const n = String(d?.file_name || d?.label || '').toLowerCase();
+      return !n.includes('beleg-zahlung') && !n.includes('zahlungsbeleg');
+    });
+  }
+
+  return list;
+}
+
 export default function TravelMapDashboard({
   items = [],
+  tripDocuments = [],
   activeCategory = 'all',
   onCategoryChange,
   selectedItemId = null,
@@ -92,6 +237,89 @@ export default function TravelMapDashboard({
   mode = 'stops', // 'stops' | 'tickets'
 }) {
   const [copiedRefId, setCopiedRefId] = useState(null);
+  const [docCategoryFilter, setDocCategoryFilter] = useState('all');
+
+  // Zentrale Dokumentenliste (Fallback: aus item.details_json.documents zusammenbauen, falls tripDocuments leer)
+  const allDocuments = useMemo(() => {
+    const base = Array.isArray(tripDocuments) ? tripDocuments : [];
+    const seen = new Set();
+    const out = [];
+
+    for (const d of base) {
+      if (!d?.url) continue;
+      const key = d.id || d.url;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(d);
+    }
+
+    if (out.length === 0 && Array.isArray(items)) {
+      for (const it of items) {
+        const docs = Array.isArray(it?.details_json?.documents)
+          ? it.details_json.documents
+          : [];
+        for (const d of docs) {
+          if (!d?.url) continue;
+          const key = d.id || d.url;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push(d);
+        }
+      }
+    }
+
+    return out;
+  }, [tripDocuments, items]);
+
+  // Ausweise & QR-Codes für den Flughafen-/Gate-Schnellzugriff
+  const airportIdentityAndQrDocs = useMemo(
+    () =>
+      allDocuments.filter(
+        (d) => d.category === 'qr' || d.category === 'identity'
+      ),
+    [allDocuments]
+  );
+
+  // Dokumente nach Filter für den zentralen Bereich hinten im Tab "Tickets"
+  const filteredCentralDocs = useMemo(() => {
+    // Masterplan-Tabelle hinten nach ganz unten bzw. nur unter "Sonstiges" / "Alle"
+    const docs = allDocuments;
+    if (docCategoryFilter === 'all') return docs;
+    if (docCategoryFilter === 'airport_id') {
+      return docs.filter((d) => d.category === 'qr' || d.category === 'identity');
+    }
+    if (docCategoryFilter === 'other') {
+      return docs.filter(
+        (d) => !['qr', 'identity', 'flight', 'train', 'hotel'].includes(d.category)
+      );
+    }
+    return docs.filter((d) => d.category === docCategoryFilter);
+  }, [allDocuments, docCategoryFilter]);
+
+  const docFilterCounts = useMemo(() => {
+    const counts = {
+      all: allDocuments.length,
+      airport_id: 0,
+      flight: 0,
+      train: 0,
+      hotel: 0,
+      other: 0,
+    };
+    for (const d of allDocuments) {
+      if (d.category === 'qr' || d.category === 'identity') {
+        counts.airport_id += 1;
+      } else if (d.category === 'flight') {
+        counts.flight += 1;
+      } else if (d.category === 'train') {
+        counts.train += 1;
+      } else if (d.category === 'hotel') {
+        counts.hotel += 1;
+      } else {
+        counts.other += 1;
+      }
+    }
+    return counts;
+  }, [allDocuments]);
 
   const filteredItems = useMemo(() => {
     let base = Array.isArray(items) ? items : [];
@@ -112,6 +340,21 @@ export default function TravelMapDashboard({
     () => (items || []).find((it) => it.id === selectedItemId) || null,
     [items, selectedItemId]
   );
+
+  // Vorne am ausgewählten Reiseabschnitt: Bei DE + JP nur die deutsche Version
+  const selectedItemFrontDocs = useMemo(() => {
+    if (!selectedItem) return [];
+    const allLinked = getAllLinkedDocsForItem(selectedItem, allDocuments);
+    return selectPrimaryFrontDocs(allLinked);
+  }, [selectedItem, allDocuments]);
+
+  const selectedItemHiddenJpCount = useMemo(() => {
+    if (!selectedItem) return 0;
+    const allLinked = getAllLinkedDocsForItem(selectedItem, allDocuments);
+    const hasJp = allLinked.some((d) => detectDocBadge(d).lang === 'JP');
+    const frontHasJp = selectedItemFrontDocs.some((d) => detectDocBadge(d).lang === 'JP');
+    return hasJp && !frontHasJp ? 1 : 0;
+  }, [selectedItem, allDocuments, selectedItemFrontDocs]);
 
   const categoryCounts = useMemo(() => {
     const counts = { all: (items || []).length };
@@ -139,6 +382,9 @@ export default function TravelMapDashboard({
       // Clipboard-Fallback ignorieren
     }
   };
+
+  const isAirportOrTrainSelected =
+    selectedItem && ['flight', 'train'].includes(selectedItem.category);
 
   return (
     <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-3 sm:space-y-4">
@@ -297,6 +543,112 @@ export default function TravelMapDashboard({
               </div>
             </div>
 
+            {/* STUFE 8.1f: FLUGHAFEN- / GATE-SCHNELLZUGRIFF ODER KLICKBARER BELEG VORNE */}
+            {(selectedItemFrontDocs.length > 0 || isAirportOrTrainSelected) && (
+              <div
+                className={`p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border space-y-2 min-w-0 ${
+                  isAirportOrTrainSelected
+                    ? 'bg-cyan-950/30 border-cyan-500/40'
+                    : 'bg-gray-950/90 border-emerald-500/35'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <p
+                    className={`text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider truncate ${
+                      isAirportOrTrainSelected ? 'text-cyan-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    {selectedItem.category === 'flight'
+                      ? '✈️ Flughafen- & Gate-Schnellzugriff'
+                      : selectedItem.category === 'train'
+                      ? '🚆 Ticket- & Ausweis-Schnellzugriff'
+                      : '📄 Buchungsbeleg öffnen'}
+                  </p>
+                  {selectedItemHiddenJpCount > 0 && (
+                    <span className="shrink-0 text-[9px] sm:text-[10px] text-gray-400 whitespace-nowrap">
+                      JP-Version unter Tickets
+                    </span>
+                  )}
+                </div>
+
+                {/* 1. Belege direkt zu dieser Verbindung / Etappe (vorne nur DE bei DE+JP) */}
+                {selectedItemFrontDocs.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
+                    {selectedItemFrontDocs.map((doc) => {
+                      const badge = detectDocBadge(doc);
+                      return (
+                        <a
+                          key={doc.id || doc.url}
+                          href={doc.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 active:bg-emerald-600/45 border border-emerald-500/45 flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span className="text-sm shrink-0">{getDocIcon(doc.category)}</span>
+                            <span className="text-[11px] sm:text-xs font-bold text-white truncate">
+                              {buildShortMobileDocTitle(doc)}
+                            </span>
+                          </span>
+                          <span className="shrink-0 flex items-center gap-1">
+                            {badge.lang && (
+                              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-200 border border-emerald-700/60">
+                                {badge.lang}
+                              </span>
+                            )}
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-black/35 text-emerald-100">
+                              {badge.type} ↗
+                            </span>
+                          </span>
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* 2. Bei Flügen/Zügen zusätzlich Ausweise & QR-Codes mit 1 Klick */}
+                {isAirportOrTrainSelected && (
+                  <div className="pt-1.5 border-t border-cyan-500/20 space-y-1.5">
+                    {airportIdentityAndQrDocs.length > 0 ? (
+                      <>
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-200/90">
+                          🪪 Ausweise & QR-Codes (1-Klick am Schalter/Gate)
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
+                          {airportIdentityAndQrDocs.map((doc) => {
+                            const badge = detectDocBadge(doc);
+                            return (
+                              <a
+                                key={doc.id || doc.url}
+                                href={doc.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 active:bg-amber-500/35 border border-amber-500/45 flex items-center justify-between gap-2 transition-colors"
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                                  <span className="text-sm shrink-0">{getDocIcon(doc.category)}</span>
+                                  <span className="text-[11px] sm:text-xs font-bold text-amber-100 truncate">
+                                    {buildShortMobileDocTitle(doc)}
+                                  </span>
+                                </span>
+                                <span className="shrink-0 text-[9px] font-bold px-1.5 py-0.5 rounded bg-black/35 text-amber-200">
+                                  {badge.type} ↗
+                                </span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-[10px] sm:text-[11px] text-cyan-200/75 leading-snug">
+                        💡 Tipp: Reisepass-, Ausweis- oder Visit-Japan-QR-Dateien einfach in den Drive-Ordner legen – erscheinen hier sofort als 1-Klick-Button.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* ROUTE & ZEITEN */}
             <div className="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gray-950/80 border border-gray-800 space-y-1.5 sm:space-y-2 text-[11px] sm:text-xs min-w-0">
               {(selectedItem.location_from || selectedItem.location_to) && (
@@ -436,6 +788,114 @@ export default function TravelMapDashboard({
         </div>
       )}
 
+      {/* STUFE 8.1f: ZENTRALE TICKET-, BELEG- & AUSWEIS-LISTE HINTEN (IM TAB "TICKETS" – INKL. DE & JP) */}
+      {mode === 'tickets' && (
+        <div className="w-full max-w-full min-w-0 rounded-2xl bg-gray-900/90 border border-gray-800 p-2.5 sm:p-4 space-y-2.5 sm:space-y-3">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <h3 className="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-cyan-300 truncate">
+              📂 Tickets, Belege & Ausweise ({allDocuments.length})
+            </h3>
+            <span className="shrink-0 text-[9px] sm:text-[10px] text-gray-500 whitespace-nowrap">
+              DE & JP komplett
+            </span>
+          </div>
+
+          {/* KOMPAKTE KATEGORIE-PILLS FÜR SCHNELLES FINDEN AM SMARTPHONE */}
+          {allDocuments.length > 0 && (
+            <div className="w-full max-w-full min-w-0 flex flex-wrap items-center gap-1.5">
+              {DOC_FILTER_OPTIONS.map((df) => {
+                const cnt = docFilterCounts[df.value] || 0;
+                if (df.value !== 'all' && df.value !== 'airport_id' && cnt === 0) {
+                  return null;
+                }
+                const active = docCategoryFilter === df.value;
+                return (
+                  <button
+                    key={df.value}
+                    type="button"
+                    onClick={() => setDocCategoryFilter(df.value)}
+                    className={`shrink-0 px-2 sm:px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border transition-colors flex items-center gap-1 ${
+                      active
+                        ? 'bg-cyan-600 border-cyan-500 text-white'
+                        : 'bg-gray-950 border-gray-800 text-gray-300 hover:border-gray-700'
+                    }`}
+                  >
+                    <span>{df.icon}</span>
+                    <span>{df.label}</span>
+                    <span
+                      className={`text-[9px] px-1 rounded-full ${
+                        active ? 'bg-black/25 text-white' : 'bg-gray-800 text-gray-400'
+                      }`}
+                    >
+                      {cnt}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {allDocuments.length === 0 ? (
+            <div className="p-3.5 sm:p-4 rounded-xl bg-gray-950/70 border border-dashed border-gray-800 text-center">
+              <p className="text-[11px] sm:text-xs text-gray-400">
+                Noch keine verknüpften PDFs geladen. Tippe oben auf „Aktualisieren“, um alle Tickets, Hotelbelege & Ausweise aus Google Drive zu verlinken.
+              </p>
+            </div>
+          ) : filteredCentralDocs.length === 0 ? (
+            <div className="p-3.5 sm:p-4 rounded-xl bg-gray-950/70 border border-dashed border-gray-800 text-center">
+              <p className="text-[11px] sm:text-xs text-gray-400">
+                {docCategoryFilter === 'airport_id'
+                  ? 'Noch keine Ausweise oder QR-Codes im Drive-Ordner hinterlegt.'
+                  : 'Keine Dokumente in dieser Kategorie.'}
+              </p>
+            </div>
+          ) : (
+            <div className="w-full max-w-full grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
+              {filteredCentralDocs.map((doc) => {
+                const badge = detectDocBadge(doc);
+                const isIdOrQr = doc.category === 'qr' || doc.category === 'identity';
+                return (
+                  <a
+                    key={doc.id || doc.url}
+                    href={doc.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`w-full max-w-full min-w-0 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-xl border transition-colors flex items-center justify-between gap-2 ${
+                      isIdOrQr
+                        ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/40'
+                        : 'bg-gray-950/90 hover:bg-gray-800/90 border-gray-800 hover:border-cyan-500/50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-base shrink-0">{getDocIcon(doc.category)}</span>
+                      <span className="text-[11px] sm:text-xs font-bold text-white truncate">
+                        {buildShortMobileDocTitle(doc)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 flex items-center gap-1">
+                      {badge.lang && (
+                        <span
+                          className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border ${
+                            badge.lang === 'JP'
+                              ? 'bg-rose-950/80 text-rose-200 border-rose-700/60'
+                              : 'bg-emerald-950/80 text-emerald-200 border-emerald-700/60'
+                          }`}
+                        >
+                          {badge.lang}
+                        </span>
+                      )}
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gray-800 text-cyan-200">
+                        {badge.type} ↗
+                      </span>
+                    </span>
+                  </a>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* KOMPAKTE, SCHNELL TIPPBARE STATIONEN- / TICKET-AUSWAHL */}
       <div className="w-full max-w-full min-w-0 space-y-2">
         <div className="flex items-center justify-between gap-2 px-0.5 sm:px-1 min-w-0">
@@ -473,6 +933,10 @@ export default function TravelMapDashboard({
                 label: item.category,
               };
               const shortDate = formatShortDate(item.starts_at);
+              const frontDocsCount = selectPrimaryFrontDocs(
+                getAllLinkedDocsForItem(item, allDocuments)
+              ).length;
+
               return (
                 <button
                   key={item.id}
@@ -505,6 +969,14 @@ export default function TravelMapDashboard({
                         {item.booking_ref && (
                           <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800/60 truncate max-w-[88px] sm:max-w-[110px]">
                             {item.booking_ref}
+                          </span>
+                        )}
+                        {frontDocsCount > 0 && (
+                          <span
+                            title="Buchungsbeleg / Ticket direkt anklickbar"
+                            className="text-[10px] font-bold px-1 py-0.2 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/50"
+                          >
+                            📄
                           </span>
                         )}
                         {item.is_locked && (
