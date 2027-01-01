@@ -221,14 +221,36 @@ export const TRAVEL_THEME_CSS = `
     padding: 0.625rem 1rem;
   }
   .rp-btn-icon {
-    width: 36px;
+    min-width: 36px;
     height: 36px;
     padding: 0;
   }
   .rp-btn-icon-md {
-    width: 44px;
+    min-width: 44px;
     height: 44px;
     padding: 0;
+  }
+  /* Utility-Vorrang trotz nachgelagertem <style>-Tag (CSS-Kaskade mit Tailwind) */
+  .rp-btn.whitespace-normal {
+    white-space: normal;
+  }
+  .rp-btn.text-\\[11px\\] {
+    font-size: 11px;
+  }
+  .rp-btn.p-0 {
+    padding: 0;
+  }
+  @media (min-width: 640px) {
+    .rp-btn-icon.sm\\:w-auto {
+      width: auto;
+    }
+    .rp-btn-icon.sm\\:px-3 {
+      padding-left: 0.75rem;
+      padding-right: 0.75rem;
+    }
+    .rp-input.sm\\:w-56 {
+      width: 14rem;
+    }
   }
 
   /* Variante 1: Primary (Hauptfarbe Brand) */
