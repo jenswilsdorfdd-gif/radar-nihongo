@@ -1,10 +1,12 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1e: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1f: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Mobile-First-Startseite ohne Karten-Ballast mit Schnellfilter-Pills,
-//        Stressfrei-Fokus-Ansicht (Buchungsnummern & Offline-Cache),
-//        KI-Ziel-Entdecker, 1-Klick-Aktualisieren sowie ausgelagertem
-//        Technik-/Verwaltungs-Menü (Drive-Sync, JSON-Import, Alex-Link & Rollen)
+//        Stressfrei-Fokus-Ansicht (Buchungsnummern, klickbare Belege vorne,
+//        Flughafen-/QR-Schnellzugriff, zentrale Ticket-/Ausweis-Liste hinten &
+//        Offline-Cache), KI-Ziel-Entdecker, 1-Klick-Aktualisieren sowie
+//        ausgelagertem Technik-/Verwaltungs-Menü (Drive-Sync, JSON-Import,
+//        Alex-Link & Rollen)
 // =============================================================================
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -276,6 +278,12 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     [trips, selectedTripId]
   );
 
+  // Stufe 8.1f: Zentrale verknüpfte Google-Drive-Belege (Tickets, Hotels, Ausweise & QR-Codes)
+  const selectedTripDocuments = useMemo(() => {
+    const docs = selectedTrip?.metadata_json?.drive_documents;
+    return Array.isArray(docs) ? docs : [];
+  }, [selectedTrip]);
+
   const isSelectedTripOwner = Boolean(selectedTrip && selectedTrip.user_id === userId);
 
   const ownActiveTripCount = useMemo(
@@ -515,6 +523,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     let totalUpserted = 0;
     let totalEnriched = 0;
     let maxSkippedLocked = 0;
+    let linkedDocuments = 0;
     let metaUpdated = false;
 
     for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -535,6 +544,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       totalUpserted += Number(res.upserted_items || 0);
       totalEnriched += Number(res.enriched_items || 0);
       maxSkippedLocked = Math.max(maxSkippedLocked, Number(res.skipped_locked || 0));
+      linkedDocuments = Math.max(linkedDocuments, Number(res.linked_documents || 0));
       if (res.trip_meta_update?.updated) metaUpdated = true;
 
       const remaining = Number(res.remaining_docs || 0);
@@ -551,6 +561,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       totalUpserted,
       totalEnriched,
       maxSkippedLocked,
+      linkedDocuments,
       metaUpdated,
     };
   };
@@ -559,6 +570,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     const parts = [`${stats.totalSyncedFiles} Dateien geprüft`];
     if (stats.totalUpserted > 0) parts.push(`${stats.totalUpserted} Plan-Zeilen geladen`);
     if (stats.totalEnriched > 0) parts.push(`${stats.totalEnriched} mit Belegen angereichert`);
+    if (stats.linkedDocuments > 0) parts.push(`📄 ${stats.linkedDocuments} Belege verknüpft`);
     if (stats.maxSkippedLocked > 0) parts.push(`🔒 ${stats.maxSkippedLocked} gesichert übersprungen`);
     if (stats.metaUpdated) parts.push('Kopfdaten aktualisiert');
     return `${prefix}: ${parts.join(' • ')}.`;
@@ -1238,6 +1250,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
           <TravelMapDashboard
             trip={selectedTrip}
             items={items}
+            tripDocuments={selectedTripDocuments}
             activeCategory={activeCategory}
             onCategoryChange={setActiveCategory}
             selectedItemId={selectedItemId}
@@ -2039,6 +2052,7 @@ function SharedTripGuestView({ shareToken }) {
   const [guestLabel, setGuestLabel] = useState('Gast');
   const [trip, setTrip] = useState(null);
   const [items, setItems] = useState([]);
+  const [documents, setDocuments] = useState([]);
   const [offlineCachedAt, setOfflineCachedAt] = useState(null);
   const [activeView, setActiveView] = useState('stops'); // 'stops' | 'tickets'
   const [activeCategory, setActiveCategory] = useState('all');
@@ -2056,26 +2070,40 @@ function SharedTripGuestView({ shareToken }) {
       if (data?.error) throw new Error(data.error);
       if (!data?.trip) throw new Error('Reisedaten konnten nicht geladen werden.');
       const loadedItems = Array.isArray(data.items) ? data.items : [];
+      const loadedDocs = Array.isArray(data.documents)
+        ? data.documents
+        : Array.isArray(data.trip?.metadata_json?.drive_documents)
+        ? data.trip.metadata_json.drive_documents
+        : [];
       setGuestLabel(data.label || 'Gast');
       setTrip(data.trip);
       setItems(loadedItems);
+      setDocuments(loadedDocs);
       const nowIso = new Date().toISOString();
       setOfflineCachedAt(nowIso);
       saveTripOfflineCache(cacheKey, {
         label: data.label || 'Gast',
         trip: data.trip,
         items: loadedItems,
+        documents: loadedDocs,
       });
     } catch (err) {
       const cached = loadTripOfflineCache(cacheKey);
       if (cached?.trip) {
+        const cachedDocs = Array.isArray(cached.documents)
+          ? cached.documents
+          : Array.isArray(cached.trip?.metadata_json?.drive_documents)
+          ? cached.trip.metadata_json.drive_documents
+          : [];
         setGuestLabel(cached.label || 'Gast');
         setTrip(cached.trip);
         setItems(Array.isArray(cached.items) ? cached.items : []);
+        setDocuments(cachedDocs);
         setOfflineCachedAt(cached.cached_at || null);
       } else {
         setTrip(null);
         setItems([]);
+        setDocuments([]);
         setErrorMsg(
           err?.message || 'Dieser Reiselink ist ungültig oder wurde widerrufen.'
         );
@@ -2170,6 +2198,7 @@ function SharedTripGuestView({ shareToken }) {
           <TravelMapDashboard
             trip={trip}
             items={items}
+            tripDocuments={documents}
             activeCategory={activeCategory}
             onCategoryChange={setActiveCategory}
             selectedItemId={selectedItemId}
