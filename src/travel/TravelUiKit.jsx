@@ -51,9 +51,39 @@ export function useTravelTheme() {
 
 export const TRAVEL_THEME_CSS = `
   /* ========================================================================= */
+  /* LAYOUT-STABILITÄT: VERHINDERT BREITEN-SPRINGEN BEIM TAB-WECHSEL           */
+  /* (Hebt Vite-Standard body{display:flex} / #root Shrink-Wrap gezielt auf)   */
+  /* ========================================================================= */
+  @media (min-width: 640px) {
+    html:has(.rp-root) {
+      scrollbar-gutter: stable;
+    }
+  }
+  body:has(.rp-root) {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+  #root:has(.rp-root) {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    text-align: left;
+  }
+  div:has(.rp-root) {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* ========================================================================= */
   /* FARBSYSTEM: 2 HAUPTFARBEN (NEUTRAL + BRAND), 1 MARKER, 1 HIGHLIGHT        */
   /* ========================================================================= */
   .rp-root {
+    width: 100%;
+    min-width: 100%;
     --rp-bg-0: #090d14;
     --rp-bg-1: #101622;
     --rp-bg-2: #161f30;
@@ -426,6 +456,12 @@ export const TRAVEL_THEME_CSS = `
   .rp-card-inset {
     background-color: var(--rp-bg-input);
     border: 1px solid var(--rp-border);
+  }
+
+  /* Konsistente Container-Breite über alle Tabs hinweg (kein Springen) */
+  .rp-root .max-w-5xl {
+    width: 100%;
+    max-width: 64rem;
   }
 
   /* Weiche Scroll-Kanten (Regel 6) */
