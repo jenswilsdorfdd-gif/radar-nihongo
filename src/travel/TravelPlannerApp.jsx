@@ -3,10 +3,11 @@
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Mobile-First-Startseite ohne Karten-Ballast mit Schnellfilter-Pills,
 //        Stressfrei-Fokus-Ansicht (Buchungsnummern, klickbare Belege vorne,
-//        Flughafen-/QR-Schnellzugriff, zentrale Ticket-/Ausweis-Liste hinten &
-//        Offline-Cache), KI-Ziel-Entdecker, 1-Klick-Aktualisieren sowie
-//        ausgelagertem Technik-/Verwaltungs-Menü (Drive-Sync, JSON-Import,
-//        Alex-Link & Rollen) – inkl. Stufe 8.1i UI-/CSS-Design-Feinschliff
+//        Flughafen-/QR-Schnellzugriff, zentrale Ticket-/Ausweis-Liste im Tab
+//        Tickets & Offline-Cache), KI-Ziel-Entdecker, 1-Klick-Aktualisieren,
+//        Hell-/Dunkel-Modus sowie ausgelagertem Technik-/Verwaltungs-Menü
+//        (Reisen, Drive-Sync für Owner, JSON-Import, allgemeiner Nur-Lesen-
+//        Reiselink für Mitreisende & Rollensteuerung)
 // =============================================================================
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -15,6 +16,11 @@ import TravelAuthGate from './TravelAuthGate';
 import TravelMapDashboard from './TravelMapDashboard';
 import TravelAiExploreModal from './TravelAiExploreModal';
 import TravelSettingsDrawer from './TravelSettingsDrawer';
+import {
+  useTravelTheme,
+  TravelThemeStyles,
+  TravelIcon,
+} from './TravelUiKit';
 import {
   TRAVEL_ROLE_META,
   TRIP_STATUS_OPTIONS,
@@ -44,202 +50,6 @@ import {
 } from './travelApi';
 
 const OWNER_BYPASS_STORAGE_KEY = 'sonar_travel_owner_bypass_key_v1';
-
-// Stufe 8.1i: Zentrale Design-Leitplanken-Utilities für /reiseplaner (oklch,
-// wahrnehmungstreue Verläufe, weiche Scroll-Kanten & Icon-Blur-Übergang mit
-// prefers-reduced-motion – strikt ohne PDF-/Druck-Einsatz)
-const TRAVEL_UI_STYLES = `
-  .sonar-travel-surface-0 {
-    background-color: #090d14;
-  }
-  .sonar-travel-surface-1 {
-    background-color: #101622;
-  }
-  .sonar-travel-surface-2 {
-    background-color: #161e2e;
-  }
-  .sonar-travel-surface-3 {
-    background-color: #1d273b;
-  }
-  .sonar-travel-brand-orb {
-    background: rgba(16, 185, 129, 0.16);
-    background: linear-gradient(135deg in oklch, oklch(0.68 0.16 162 / 0.26), oklch(0.66 0.14 215 / 0.16));
-  }
-  .sonar-travel-btn-primary {
-    background: #059669;
-    background: linear-gradient(135deg in oklch, oklch(0.62 0.16 162), oklch(0.56 0.14 188));
-  }
-  .sonar-travel-btn-primary:hover:not(:disabled) {
-    background: #10b981;
-    background: linear-gradient(135deg in oklch, oklch(0.67 0.16 162), oklch(0.61 0.14 188));
-  }
-  .sonar-travel-btn-cyan {
-    background: #0891b2;
-    background: linear-gradient(135deg in oklch, oklch(0.62 0.13 212), oklch(0.56 0.13 232));
-  }
-  .sonar-travel-btn-cyan:hover:not(:disabled) {
-    background: #06b6d4;
-    background: linear-gradient(135deg in oklch, oklch(0.67 0.13 212), oklch(0.61 0.13 232));
-  }
-  .sonar-travel-btn-amber {
-    background: #d97706;
-    background: linear-gradient(135deg in oklch, oklch(0.68 0.15 72), oklch(0.62 0.15 56));
-  }
-  .sonar-travel-btn-amber:hover:not(:disabled) {
-    background: #f59e0b;
-    background: linear-gradient(135deg in oklch, oklch(0.73 0.15 72), oklch(0.67 0.15 56));
-  }
-  .sonar-travel-tag-emerald {
-    background-color: rgba(16, 185, 129, 0.14);
-    background-color: oklch(0.68 0.15 162 / 0.16);
-    border-color: oklch(0.72 0.15 162 / 0.34);
-    color: oklch(0.86 0.11 162);
-  }
-  .sonar-travel-tag-cyan {
-    background-color: rgba(6, 182, 212, 0.14);
-    background-color: oklch(0.70 0.12 212 / 0.16);
-    border-color: oklch(0.74 0.12 212 / 0.34);
-    color: oklch(0.88 0.09 212);
-  }
-  .sonar-travel-tag-amber {
-    background-color: rgba(245, 158, 11, 0.14);
-    background-color: oklch(0.74 0.14 78 / 0.16);
-    border-color: oklch(0.78 0.14 78 / 0.34);
-    color: oklch(0.90 0.10 78);
-  }
-  .sonar-travel-tag-red {
-    background-color: rgba(239, 68, 68, 0.14);
-    background-color: oklch(0.64 0.18 25 / 0.16);
-    border-color: oklch(0.68 0.18 25 / 0.36);
-    color: oklch(0.88 0.10 25);
-  }
-  .sonar-scroll-fade-x {
-    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
-    mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
-  }
-  .sonar-icon-swap {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transition: opacity 180ms ease, filter 180ms ease, transform 180ms ease;
-  }
-  .sonar-icon-swap-enter {
-    animation: sonarIconBlurIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  @keyframes sonarIconBlurIn {
-    from {
-      opacity: 0;
-      filter: blur(4px);
-      transform: scale(0.88);
-    }
-    to {
-      opacity: 1;
-      filter: blur(0px);
-      transform: scale(1);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .sonar-icon-swap {
-      transition: opacity 120ms ease;
-    }
-    .sonar-icon-swap-enter {
-      animation: none;
-      filter: none;
-      transform: none;
-    }
-  }
-`;
-
-// Schlanke Inline-Icons mit an Schriftgewicht angepasster Strichstärke (Regel 5)
-function IconRefresh({ className = 'w-4 h-4', strokeWidth = 2.2 }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-      <path d="M21 3v6h-6" />
-    </svg>
-  );
-}
-
-function IconPlus({ className = 'w-4 h-4', strokeWidth = 2.4 }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M12 5v14" />
-      <path d="M5 12h14" />
-    </svg>
-  );
-}
-
-function IconMenu({ className = 'w-4 h-4', strokeWidth = 2.1 }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M4 7h16" />
-      <path d="M4 12h16" />
-      <path d="M4 17h16" />
-    </svg>
-  );
-}
-
-function IconClose({ className = 'w-4 h-4', strokeWidth = 2.2 }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </svg>
-  );
-}
-
-function IconChevronDown({ className = 'w-3.5 h-3.5', strokeWidth = 2.2 }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  );
-}
 
 const EMPTY_TRIP_FORM = {
   title: '',
@@ -329,6 +139,12 @@ function suggestTitleFromDriveFolder(folderName) {
     .trim();
 }
 
+function getRoleBadgeTone(role) {
+  if (role === 'owner') return 'rp-badge rp-badge-highlight';
+  if (role === 'tester') return 'rp-badge rp-badge-marker';
+  return 'rp-badge rp-badge-neutral';
+}
+
 function useOnlineStatus() {
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -351,12 +167,13 @@ async function openMirroredTravelDocument({
   doc,
   tripId = '',
   shareToken = '',
+  theme = 'dark',
   onError,
 }) {
   if (!doc) return;
   const fallbackUrl = doc.url || '';
 
-  // Falls noch nicht in Supabase gespiegelt, direkt über Google Drive öffnen
+  // Falls noch nicht in Supabase gespiegelt, direkt über Ursprungs-Link öffnen
   if (!doc.storage_path) {
     if (fallbackUrl && typeof window !== 'undefined') {
       window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
@@ -367,10 +184,12 @@ async function openMirroredTravelDocument({
   // Tab synchron im Klick-Handler öffnen, damit Safari/Chrome am Smartphone nichts blockieren
   const previewWin = typeof window !== 'undefined' ? window.open('', '_blank') : null;
   if (previewWin && previewWin.document) {
+    const bg = theme === 'light' ? '#f3f5f8' : '#090d14';
+    const fg = theme === 'light' ? '#0f172a' : '#e5e7eb';
     try {
       previewWin.document.title = 'Beleg wird geladen...';
       previewWin.document.body.innerHTML =
-        '<div style="font-family:system-ui,-apple-system,sans-serif;background:#090d14;color:#e5e7eb;display:flex;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;margin:0;padding:24px;text-align:center;font-size:15px;">Dokument wird sicher aus Supabase geladen...</div>';
+        `<div style="font-family:system-ui,-apple-system,sans-serif;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;margin:0;padding:24px;text-align:center;font-size:15px;">Dokument wird sicher geladen...</div>`;
     } catch {
       // Sicherheitsrestriktion ignorieren
     }
@@ -423,15 +242,22 @@ async function openMirroredTravelDocument({
 }
 
 // =============================================================================
-// HAUPT-WORKSPACE (MOBILE-FIRST & MODULAR)
+// HAUPT-WORKSPACE (MOBILE-FIRST, MULTI-USER & HELL/DUNKEL-MODUS)
 // =============================================================================
 
-function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
+function TravelWorkspace({
+  session,
+  roleRow,
+  onSignOut,
+  onExitTravel,
+  theme,
+  onToggleTheme,
+}) {
   const userId = session.user.id;
   const isOwnerRole = roleRow?.role === 'owner';
-  const roleMeta = TRAVEL_ROLE_META[roleRow?.role] || {
-    label: roleRow?.role || 'Nutzer',
-    badgeClass: 'bg-white/5 text-gray-200 border-white/15',
+  const roleMeta = {
+    label: TRAVEL_ROLE_META[roleRow?.role]?.label || roleRow?.role || 'Nutzer',
+    badgeClass: getRoleBadgeTone(roleRow?.role),
   };
   const isOffline = useOnlineStatus();
 
@@ -441,7 +267,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // --- KI-ENTDECKER & GEOCODING ---
+  // --- KI-ENTDECKER & OFFLINE-CACHE ---
   const [exploreOpen, setExploreOpen] = useState(false);
   const [exploreContext, setExploreContext] = useState(null);
   const [offlineCachedAt, setOfflineCachedAt] = useState(null);
@@ -479,8 +305,9 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   const [shareUserId, setShareUserId] = useState('');
   const [sharePermission, setSharePermission] = useState('read');
   const [shareSaving, setShareSaving] = useState(false);
-  const [alexGuestLink, setAlexGuestLink] = useState(null);
-  const [alexLinkBusy, setAlexLinkBusy] = useState(false);
+  const [guestLink, setGuestLink] = useState(null);
+  const [guestLinkLabel, setGuestLinkLabel] = useState('Mitreisender');
+  const [guestLinkBusy, setGuestLinkBusy] = useState(false);
 
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importJsonText, setImportJsonText] = useState('');
@@ -554,7 +381,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     [trips, selectedTripId]
   );
 
-  // Stufe 8.1f: Zentrale verknüpfte Google-Drive-Belege (Tickets, Hotels, Ausweise & QR-Codes)
+  // Zentrale verknüpfte Belege (Tickets, Hotels, Ausweise & QR-Codes)
   const selectedTripDocuments = useMemo(() => {
     const docs = selectedTrip?.metadata_json?.drive_documents;
     return Array.isArray(docs) ? docs : [];
@@ -678,7 +505,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     loadDriveFolders('travel');
   }, [isOwnerRole, loadDriveFolders]);
 
-  // --- WIDERRUFBARER NUR-LESEN-LINK FÜR ALEXANDER ---
+  // --- WIDERRUFBARER NUR-LESEN-REISELINK FÜR MITREISENDE ---
   const buildGuestShareUrl = useCallback((token) => {
     if (!token) return '';
     return `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(
@@ -686,9 +513,9 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     )}`;
   }, []);
 
-  const loadAlexGuestLink = useCallback(async (tripId) => {
+  const loadGuestLink = useCallback(async (tripId) => {
     if (!tripId) {
-      setAlexGuestLink(null);
+      setGuestLink(null);
       return;
     }
     try {
@@ -701,39 +528,60 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         .limit(1)
         .maybeSingle();
       if (error) throw error;
-      setAlexGuestLink(data || null);
+      setGuestLink(data || null);
+      if (data?.label) {
+        setGuestLinkLabel(data.label);
+      } else {
+        setGuestLinkLabel('Mitreisender');
+      }
     } catch {
-      setAlexGuestLink(null);
+      setGuestLink(null);
     }
   }, []);
 
   useEffect(() => {
     if (!selectedTripId || (!isSelectedTripOwner && !isOwnerRole)) {
-      setAlexGuestLink(null);
+      setGuestLink(null);
       return;
     }
-    loadAlexGuestLink(selectedTripId);
-  }, [selectedTripId, isSelectedTripOwner, isOwnerRole, loadAlexGuestLink]);
+    loadGuestLink(selectedTripId);
+  }, [selectedTripId, isSelectedTripOwner, isOwnerRole, loadGuestLink]);
 
-  const handleShareWithAlex = async () => {
+  const handleCreateOrCopyGuestLink = async () => {
     if (!selectedTrip || (!isSelectedTripOwner && !isOwnerRole)) return;
-    setAlexLinkBusy(true);
+    setGuestLinkBusy(true);
     try {
-      let activeLink = alexGuestLink && alexGuestLink.is_active ? alexGuestLink : null;
+      const cleanLabel = String(guestLinkLabel || '').trim() || 'Mitreisender';
+      let activeLink = guestLink && guestLink.is_active ? guestLink : null;
+
       if (!activeLink) {
         const { data, error } = await supabase
           .from('travel_guest_links')
           .insert({
             trip_id: selectedTrip.id,
             created_by: userId,
-            label: 'Alexander',
+            label: cleanLabel,
             is_active: true,
           })
           .select('*')
           .single();
         if (error) throw error;
         activeLink = data;
-        setAlexGuestLink(data);
+        setGuestLink(data);
+      } else if (activeLink.label !== cleanLabel) {
+        const { data, error } = await supabase
+          .from('travel_guest_links')
+          .update({
+            label: cleanLabel,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', activeLink.id)
+          .select('*')
+          .single();
+        if (!error && data) {
+          activeLink = data;
+          setGuestLink(data);
+        }
       }
 
       const shareUrl = buildGuestShareUrl(activeLink.token);
@@ -749,26 +597,26 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
       showSuccess(
         copied
-          ? 'Reiselink für Alexander erstellt & in die Zwischenablage kopiert.'
-          : 'Reiselink für Alexander ist aktiv – du kannst ihn im Menü unter „Teilen“ kopieren.'
+          ? `Nur-Lesen-Reiselink (${activeLink.label || cleanLabel}) in die Zwischenablage kopiert.`
+          : 'Nur-Lesen-Reiselink ist aktiv – du kannst ihn im Menü unter „Teilen“ kopieren.'
       );
     } catch (err) {
-      showError(err?.message || 'Reiselink für Alexander konnte nicht erstellt werden.');
+      showError(err?.message || 'Reiselink konnte nicht erstellt werden.');
     } finally {
-      setAlexLinkBusy(false);
+      setGuestLinkBusy(false);
     }
   };
 
-  const handleRevokeAlexLink = async () => {
-    if (!alexGuestLink?.id) return;
+  const handleRevokeGuestLink = async () => {
+    if (!guestLink?.id) return;
     if (
       !window.confirm(
-        'Aktiven Reiselink für Alexander wirklich widerrufen? Der bisherige Link funktioniert danach sofort nicht mehr.'
+        'Aktiven Nur-Lesen-Reiselink wirklich widerrufen? Der bisherige Link funktioniert danach sofort nicht mehr.'
       )
     ) {
       return;
     }
-    setAlexLinkBusy(true);
+    setGuestLinkBusy(true);
     try {
       const { error } = await supabase
         .from('travel_guest_links')
@@ -776,14 +624,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
           is_active: false,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', alexGuestLink.id);
+        .eq('id', guestLink.id);
       if (error) throw error;
-      setAlexGuestLink(null);
-      showSuccess('Reiselink für Alexander wurde widerrufen.');
+      setGuestLink(null);
+      showSuccess('Nur-Lesen-Reiselink wurde widerrufen.');
     } catch (err) {
       showError(err?.message || 'Reiselink konnte nicht widerrufen werden.');
     } finally {
-      setAlexLinkBusy(false);
+      setGuestLinkBusy(false);
     }
   };
 
@@ -850,11 +698,13 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     if (stats.totalUpserted > 0) parts.push(`${stats.totalUpserted} Plan-Zeilen geladen`);
     if (stats.totalEnriched > 0) parts.push(`${stats.totalEnriched} mit Belegen angereichert`);
     if (stats.mirroredDocuments > 0) {
-      parts.push(`☁️ ${stats.mirroredDocuments} neu in Supabase gespiegelt`);
+      parts.push(`${stats.mirroredDocuments} neu in Supabase gespiegelt`);
     } else if (stats.linkedDocuments > 0) {
-      parts.push(`📄 ${stats.linkedDocuments} Belege verknüpft`);
+      parts.push(`${stats.linkedDocuments} Belege verknüpft`);
     }
-    if (stats.maxSkippedLocked > 0) parts.push(`🔒 ${stats.maxSkippedLocked} gesichert übersprungen`);
+    if (stats.maxSkippedLocked > 0) {
+      parts.push(`${stats.maxSkippedLocked} gesichert übersprungen`);
+    }
     if (stats.metaUpdated) parts.push('Kopfdaten aktualisiert');
     return `${prefix}: ${parts.join(' • ')}.`;
   };
@@ -1128,10 +978,10 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       showSuccess(
         editingItemId
           ? itemForm.is_locked
-            ? 'Station aktualisiert & gesichert (🔒 Sync-Schutz aktiv).'
+            ? 'Station aktualisiert & gesichert (Sync-Schutz aktiv).'
             : 'Station aktualisiert.'
           : itemForm.is_locked
-          ? 'Station hinzugefügt & gesichert (🔒 Sync-Schutz aktiv).'
+          ? 'Station hinzugefügt & gesichert (Sync-Schutz aktiv).'
           : 'Station hinzugefügt.'
       );
       setItemModalOpen(false);
@@ -1172,8 +1022,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
       showSuccess(
         nextLocked
-          ? `🔒 „${item.title}“ gesichert – wird beim Google-Drive-Sync nicht mehr überschrieben.`
-          : `🔓 „${item.title}“ entsperrt – kann wieder aus Google Drive aktualisiert werden.`
+          ? `„${item.title}“ gesichert – wird beim Synchronisieren nicht mehr überschrieben.`
+          : `„${item.title}“ entsperrt – kann wieder regulär aktualisiert werden.`
       );
     } catch (err) {
       showError(err?.message || 'Sperrstatus konnte nicht gespeichert werden.');
@@ -1182,7 +1032,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
     }
   };
 
-  // --- STUFE 8.1h: STATIONEN FLEXIBEL UMORDNEN (SORT_ORDER PERSISTENZ) ---
+  // --- STUFE 8.1h/8.1i: STATIONEN FLEXIBEL UMORDNEN (SORT_ORDER PERSISTENZ) ---
   const handleReorderItems = useCallback(
     async (orderedItems) => {
       if (!selectedTrip?.id || !canEditSelectedTrip || reorderingItems) return;
@@ -1266,18 +1116,19 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         await openMirroredTravelDocument({
           doc,
           tripId: selectedTrip?.id || '',
+          theme,
           onError: showError,
         });
       } finally {
         setOpeningDocId(null);
       }
     },
-    [openingDocId, isOffline, selectedTrip?.id, showError]
+    [openingDocId, isOffline, selectedTrip?.id, theme, showError]
   );
 
   const handleDeleteItem = async (item) => {
     if (item?.is_locked) {
-      showError('Diese Buchung ist gesichert (🔒). Bitte zuerst entsperren, um sie zu löschen.');
+      showError('Diese Buchung ist gesichert. Bitte zuerst entsperren, um sie zu löschen.');
       return;
     }
     if (!window.confirm(`Station „${item.title}“ wirklich löschen?`)) return;
@@ -1461,42 +1312,42 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
   };
 
   const navTabs = [
-    { id: 'stops', label: 'Stationen', icon: '📍' },
-    { id: 'tickets', label: 'Tickets', icon: '🎫' },
+    { id: 'stops', label: 'Stationen', icon: 'pin' },
+    { id: 'tickets', label: 'Tickets', icon: 'ticket' },
   ];
 
-  const inputBaseClass =
-    'w-full px-3 py-2 rounded-[10px] bg-[#0c111b] border border-white/10 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-emerald-400/60 transition-colors';
-
-  const compactInputClass =
-    'w-full px-2.5 py-1.5 rounded-[8px] bg-[#0c111b] border border-white/10 text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-emerald-400/60 transition-colors';
+  const guestShareUrl = guestLink ? buildGuestShareUrl(guestLink.token) : '';
 
   return (
-    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden sonar-travel-surface-0 text-gray-100 font-sans flex flex-col pb-24 sm:pb-6">
-      <style>{TRAVEL_UI_STYLES}</style>
+    <div
+      data-theme={theme}
+      className="rp-root min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden font-sans flex flex-col pb-24 sm:pb-6"
+    >
+      <TravelThemeStyles />
 
       {/* SCHLANKER MOBILE-FIRST HEADER (OPTIMIERT AB 320–360 PX / SAMSUNG S22) */}
-      <header className="sticky top-0 z-30 w-full max-w-full bg-[#101622]/95 backdrop-blur-md border-b border-white/10 px-2.5 sm:px-6 py-2 sm:py-2.5">
+      <header className="sticky top-0 z-30 w-full max-w-full rp-header-bar backdrop-blur-md border-b px-2.5 sm:px-6 py-2 sm:py-2.5">
         <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 text-left group"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[12px] sm:rounded-[14px] sonar-travel-brand-orb border border-white/15 flex items-center justify-center text-base sm:text-lg shrink-0">
-              🧭
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[12px] rp-brand-orb flex items-center justify-center shrink-0">
+              <TravelIcon name="compass" className="w-4 h-4 sm:w-[18px] sm:h-[18px]" strokeWidth={2.1} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1 min-w-0">
-                <h1 className="text-xs sm:text-base font-extrabold text-white truncate min-w-0">
+                <h1 className="text-xs sm:text-base font-extrabold rp-text-1 truncate min-w-0">
                   {selectedTrip ? selectedTrip.title : 'SONAR Reiseplaner'}
                 </h1>
-                <IconChevronDown
-                  className="w-3.5 h-3.5 shrink-0 text-gray-400 group-hover:text-emerald-300 transition-colors"
-                  strokeWidth={2.4}
+                <TravelIcon
+                  name="chevronDown"
+                  className="w-3.5 h-3.5 rp-text-3 group-hover:rp-text-brand transition-colors"
+                  strokeWidth={2.3}
                 />
               </div>
-              <p className="text-[10px] sm:text-[11px] text-gray-400 truncate">
+              <p className="text-[10px] sm:text-[11px] rp-text-3 truncate">
                 {selectedTrip
                   ? `${formatDateRange(selectedTrip.start_date, selectedTrip.end_date)}${
                       Object.keys(tripTotals).length > 0
@@ -1511,7 +1362,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
           </button>
 
           {/* DESKTOP-TABS (KONZENTRISCH: AUSSEN 12px / PADDING 4px / INNEN 8px) */}
-          <nav className="hidden sm:flex items-center gap-1 bg-[#090d14] p-1 rounded-[12px] border border-white/10 shrink-0">
+          <nav className="hidden sm:flex items-center gap-1 rp-surface-0 p-1 rounded-[12px] border rp-border shrink-0">
             {navTabs.map((t) => (
               <button
                 key={t.id}
@@ -1519,18 +1370,34 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 onClick={() => setActiveView(t.id)}
                 className={`px-3 py-1.5 rounded-[8px] text-xs font-bold transition-colors flex items-center gap-1.5 ${
                   activeView === t.id
-                    ? 'sonar-travel-btn-primary text-white'
-                    : 'text-gray-400 hover:text-gray-100 hover:bg-white/[0.04]'
+                    ? 'rp-btn-primary'
+                    : 'rp-text-2 hover:rp-text-1'
                 }`}
               >
-                <span>{t.icon}</span>
+                <TravelIcon name={t.icon} className="w-3.5 h-3.5" strokeWidth={2.1} />
                 <span>{t.label}</span>
               </button>
             ))}
           </nav>
 
-          {/* RECHTE KURZAKTIONEN */}
+          {/* RECHTE KURZAKTIONEN (EINHEITLICHE 36PX BUTTONS) */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? 'Zum hellen Modus wechseln' : 'Zum dunklen Modus wechseln'}
+              aria-label={theme === 'dark' ? 'Zum hellen Modus wechseln' : 'Zum dunklen Modus wechseln'}
+              className="rp-btn rp-btn-secondary rp-btn-icon"
+            >
+              <span key={theme} className="rp-icon-swap">
+                <TravelIcon
+                  name={theme === 'dark' ? 'sun' : 'moon'}
+                  className="w-4 h-4"
+                  strokeWidth={2}
+                />
+              </span>
+            </button>
+
             {selectedTrip && (
               <button
                 type="button"
@@ -1542,15 +1409,15 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                     : 'Reisedaten jetzt aktualisieren'
                 }
                 aria-label="Reisedaten jetzt aktualisieren"
-                className="min-h-[34px] min-w-[34px] sm:min-h-[36px] px-2 sm:px-3 py-1.5 rounded-[10px] sonar-travel-tag-cyan hover:brightness-110 disabled:opacity-50 border text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
+                className="rp-btn rp-btn-secondary rp-btn-icon sm:w-auto sm:px-3"
               >
                 <span
                   key={quickRefreshing || driveSyncing ? 'syncing' : 'idle'}
-                  className={`sonar-icon-swap sonar-icon-swap-enter ${
+                  className={`rp-icon-swap ${
                     quickRefreshing || driveSyncing ? 'animate-spin' : ''
                   }`}
                 >
-                  <IconRefresh className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <TravelIcon name="refresh" className="w-3.5 h-3.5" strokeWidth={2.2} />
                 </span>
                 <span className="hidden sm:inline">
                   {quickRefreshing || driveSyncing
@@ -1559,57 +1426,65 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 </span>
               </button>
             )}
+
             {selectedTrip && canEditSelectedTrip && (
               <button
                 type="button"
                 onClick={openCreateItemModal}
                 title="Station manuell hinzufügen"
                 aria-label="Station manuell hinzufügen"
-                className="min-h-[34px] min-w-[34px] sm:min-h-[36px] px-2 sm:px-3 py-1.5 rounded-[10px] sonar-travel-btn-primary border border-white/15 text-xs font-extrabold text-white flex items-center justify-center gap-1 transition-all"
+                className="rp-btn rp-btn-primary rp-btn-icon sm:w-auto sm:px-3"
               >
-                <IconPlus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <TravelIcon name="plus" className="w-4 h-4" strokeWidth={2.4} />
                 <span className="hidden sm:inline">Station</span>
               </button>
             )}
+
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Menü & Technik öffnen"
-              className="min-h-[34px] min-w-[34px] sm:min-h-[36px] px-2 sm:px-3 py-1.5 rounded-[10px] sonar-travel-surface-2 hover:bg-[#1d273b] border border-white/10 text-xs font-bold text-gray-200 flex items-center justify-center gap-1.5 transition-colors"
+              aria-label="Menü & Einstellungen öffnen"
+              className="rp-btn rp-btn-secondary rp-btn-icon sm:w-auto sm:px-3"
             >
-              <IconMenu className="w-3.5 h-3.5" strokeWidth={2.1} />
+              <TravelIcon name="menu" className="w-4 h-4" strokeWidth={2.1} />
               <span className="hidden sm:inline">Menü</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* STATUS-BANNER (OKLCH-STATUS-FARBEN & KONZENTRISCHE ECKEN) */}
+      {/* STATUS-BANNER */}
       {(bannerError || bannerSuccess) && (
         <div className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-3">
           {bannerError && (
-            <div className="p-2.5 sm:p-3 rounded-[14px] sonar-travel-tag-red border text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
-              <span className="min-w-0 break-words">⚠️ {bannerError}</span>
+            <div className="p-2.5 sm:p-3 rounded-[14px] rp-badge-danger border text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
+                <TravelIcon name="alert" className="w-4 h-4 shrink-0" strokeWidth={2.1} />
+                <span className="min-w-0 break-words">{bannerError}</span>
+              </span>
               <button
                 type="button"
                 onClick={() => setBannerError('')}
                 aria-label="Fehlermeldung schließen"
-                className="shrink-0 p-1 rounded-[6px] hover:bg-white/10 transition-colors"
+                className="rp-btn rp-btn-ghost w-7 h-7 p-0 shrink-0"
               >
-                <IconClose className="w-3.5 h-3.5" strokeWidth={2.3} />
+                <TravelIcon name="close" className="w-3.5 h-3.5" strokeWidth={2.3} />
               </button>
             </div>
           )}
           {bannerSuccess && (
-            <div className="p-2.5 sm:p-3 rounded-[14px] sonar-travel-tag-emerald border text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
-              <span className="min-w-0 break-words">✅ {bannerSuccess}</span>
+            <div className="p-2.5 sm:p-3 rounded-[14px] rp-badge-brand border text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
+                <TravelIcon name="check" className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+                <span className="min-w-0 break-words">{bannerSuccess}</span>
+              </span>
               <button
                 type="button"
                 onClick={() => setBannerSuccess('')}
                 aria-label="Hinweis schließen"
-                className="shrink-0 p-1 rounded-[6px] hover:bg-white/10 transition-colors"
+                className="rp-btn rp-btn-ghost w-7 h-7 p-0 shrink-0"
               >
-                <IconClose className="w-3.5 h-3.5" strokeWidth={2.3} />
+                <TravelIcon name="close" className="w-3.5 h-3.5" strokeWidth={2.3} />
               </button>
             </div>
           )}
@@ -1619,37 +1494,39 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       {/* HAUPTBEREICH: RUHIGES FOKUS-DASHBOARD */}
       <main className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 py-3 sm:py-4 flex-1">
         {tripsLoading ? (
-          <div className="p-10 rounded-[24px] sonar-travel-surface-1 border border-white/10 text-center text-sm text-gray-400">
+          <div className="p-10 rounded-[22px] rp-card text-center text-sm rp-text-3">
             Reiseplan wird geladen...
           </div>
         ) : !selectedTrip ? (
-          <div className="p-6 sm:p-8 rounded-[24px] sonar-travel-surface-1 border border-dashed border-white/15 text-center space-y-4">
-            <div className="text-4xl">🌍</div>
-            <h2 className="text-lg font-extrabold text-white">Noch keine Reise angelegt</h2>
-            <p className="text-xs sm:text-sm text-gray-400 max-w-md mx-auto">
-              Starte deine erste Reiseplanung oder verknüpfe direkt einen Google-Drive-Reiseordner im Menü.
+          <div className="p-6 sm:p-8 rounded-[22px] rp-card border-dashed text-center space-y-4">
+            <div className="w-12 h-12 mx-auto rounded-[14px] rp-brand-orb flex items-center justify-center">
+              <TravelIcon name="compass" className="w-6 h-6" strokeWidth={1.9} />
+            </div>
+            <h2 className="text-lg font-extrabold rp-text-1">Noch keine Reise angelegt</h2>
+            <p className="text-xs sm:text-sm rp-text-2 max-w-md mx-auto">
+              Starte deine erste Reiseplanung, importiere ein fertiges Reise-JSON oder öffne eine geteilte Reise im Menü.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={openCreateTripModal}
-                className="min-h-[40px] px-4 py-2 rounded-[12px] sonar-travel-btn-primary border border-white/15 text-xs font-extrabold text-white flex items-center gap-1.5"
+                className="rp-btn rp-btn-primary rp-btn-md"
               >
-                <IconPlus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <TravelIcon name="plus" className="w-4 h-4" strokeWidth={2.4} />
                 <span>Erste Reise anlegen</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
-                className="min-h-[40px] px-4 py-2 rounded-[12px] sonar-travel-surface-2 hover:bg-[#1d273b] border border-white/10 text-xs font-bold text-gray-200 flex items-center gap-1.5 transition-colors"
+                className="rp-btn rp-btn-secondary rp-btn-md"
               >
-                <IconMenu className="w-3.5 h-3.5" strokeWidth={2.1} />
-                <span>Menü & Drive öffnen</span>
+                <TravelIcon name="menu" className="w-4 h-4" strokeWidth={2.1} />
+                <span>Menü öffnen</span>
               </button>
             </div>
           </div>
         ) : itemsLoading && items.length === 0 ? (
-          <div className="p-10 rounded-[24px] sonar-travel-surface-1 border border-white/10 text-center text-sm text-gray-400">
+          <div className="p-10 rounded-[22px] rp-card text-center text-sm rp-text-3">
             Stationen werden geladen...
           </div>
         ) : (
@@ -1662,6 +1539,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             selectedItemId={selectedItemId}
             onSelectItem={(item) => setSelectedItemId(item ? item.id : null)}
             canEdit={canEditSelectedTrip}
+            isOwnerRole={isOwnerRole}
             isReadOnlyGuest={false}
             onEditItem={openEditItemModal}
             onDeleteItem={handleDeleteItem}
@@ -1688,19 +1566,19 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       </main>
 
       {/* MOBILE BOTTOM-NAVIGATION (DAUMENFREUNDLICH AB 320 PX + SAFE-AREA) */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 w-full max-w-[100vw] z-40 bg-[#101622]/95 backdrop-blur-md border-t border-white/10 px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-4 gap-1">
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 w-full max-w-[100vw] z-40 rp-header-bar backdrop-blur-md border-t px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-4 gap-1">
         {navTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setActiveView(t.id)}
-            className={`min-w-0 min-h-[44px] py-1.5 rounded-[12px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+            className={`min-w-0 min-h-[44px] py-1.5 rounded-[10px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
               activeView === t.id
-                ? 'sonar-travel-tag-emerald'
-                : 'border-transparent text-gray-400 active:bg-white/5'
+                ? 'rp-badge-brand'
+                : 'border-transparent rp-text-2'
             }`}
           >
-            <span className="text-sm leading-none">{t.icon}</span>
+            <TravelIcon name={t.icon} className="w-4 h-4" strokeWidth={2.1} />
             <span className="truncate max-w-full px-0.5">{t.label}</span>
           </button>
         ))}
@@ -1714,25 +1592,25 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
             setExploreContext({});
             setExploreOpen(true);
           }}
-          className={`min-w-0 min-h-[44px] py-1.5 rounded-[12px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+          className={`min-w-0 min-h-[44px] py-1.5 rounded-[10px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
             exploreOpen
-              ? 'sonar-travel-tag-cyan'
-              : 'border-transparent text-gray-400 active:bg-white/5'
+              ? 'rp-badge-marker'
+              : 'border-transparent rp-text-2'
           }`}
         >
-          <span className="text-sm leading-none">✨</span>
+          <TravelIcon name="sparkles" className="w-4 h-4" strokeWidth={2.1} />
           <span className="truncate max-w-full px-0.5">Erkunden</span>
         </button>
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className={`min-w-0 min-h-[44px] py-1.5 rounded-[12px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+          className={`min-w-0 min-h-[44px] py-1.5 rounded-[10px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
             settingsOpen
-              ? 'sonar-travel-tag-cyan'
-              : 'border-transparent text-gray-400 active:bg-white/5'
+              ? 'rp-badge-marker'
+              : 'border-transparent rp-text-2'
           }`}
         >
-          <IconMenu className="w-4 h-4" strokeWidth={2.1} />
+          <TravelIcon name="menu" className="w-4 h-4" strokeWidth={2.1} />
           <span className="truncate max-w-full px-0.5">Menü</span>
         </button>
       </nav>
@@ -1741,6 +1619,8 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       <TravelSettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
         session={session}
         roleRow={roleRow}
         roleMeta={roleMeta}
@@ -1777,11 +1657,19 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
         driveSyncing={driveSyncing}
         onLoadDriveFolders={loadDriveFolders}
         onSyncDriveNow={handleSyncDriveNow}
-        alexGuestLink={alexGuestLink}
-        alexLinkBusy={alexLinkBusy}
-        alexShareUrl={alexGuestLink ? buildGuestShareUrl(alexGuestLink.token) : ''}
-        onShareWithAlex={handleShareWithAlex}
-        onRevokeAlexLink={handleRevokeAlexLink}
+        guestLink={guestLink}
+        guestLinkLabel={guestLinkLabel}
+        onChangeGuestLinkLabel={setGuestLinkLabel}
+        guestLinkBusy={guestLinkBusy}
+        guestShareUrl={guestShareUrl}
+        onCreateOrCopyGuestLink={handleCreateOrCopyGuestLink}
+        onRevokeGuestLink={handleRevokeGuestLink}
+        // Übergangs-Aliase für nahtlose Abwärtskompatibilität beim 1-Schritt-Austausch
+        alexGuestLink={guestLink}
+        alexLinkBusy={guestLinkBusy}
+        alexShareUrl={guestShareUrl}
+        onShareWithAlex={handleCreateOrCopyGuestLink}
+        onRevokeAlexLink={handleRevokeGuestLink}
         shares={shares}
         sharesLoading={sharesLoading}
         shareUserId={shareUserId}
@@ -1807,30 +1695,30 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       />
 
       {/* ===================================================================== */}
-      {/* MODAL: REISE ANLEGEN / BEARBEITEN (LEVEL 2 SURFACE + KONZENTRIK)      */}
+      {/* MODAL: REISE ANLEGEN / BEARBEITEN                                     */}
       {/* ===================================================================== */}
       {tripModalOpen && (
-        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto sonar-travel-surface-2 border border-white/15 rounded-[24px] p-4 sm:p-5 my-auto">
+        <div className="fixed inset-0 z-[1050] rp-backdrop backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto rp-card rounded-[24px] p-4 sm:p-5 my-auto">
             <div className="flex items-center justify-between gap-2 mb-4">
-              <h3 className="text-base font-extrabold text-white">
+              <h3 className="text-base font-extrabold rp-text-1">
                 {editingTripId ? 'Reise bearbeiten' : 'Neue Reise anlegen'}
               </h3>
               <button
                 type="button"
                 onClick={() => setTripModalOpen(false)}
                 aria-label="Modal schließen"
-                className="min-w-[36px] min-h-[36px] rounded-[10px] hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors"
+                className="rp-btn rp-btn-ghost rp-btn-icon"
               >
-                <IconClose className="w-4 h-4" strokeWidth={2.2} />
+                <TravelIcon name="close" className="w-4 h-4" strokeWidth={2.2} />
               </button>
             </div>
 
             <form onSubmit={handleSaveTrip} className="space-y-4">
               {!editingTripId && isOwnerRole && (
-                <div className="p-3 rounded-[14px] bg-[#0c111b] border border-emerald-400/25 space-y-2.5">
+                <div className="p-3 rounded-[14px] rp-card-inset rp-border-brand space-y-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <label className="block text-xs font-bold text-emerald-300">
+                    <label className="block text-xs font-bold rp-text-brand">
                       Optional: Google-Drive-Ordner direkt verknüpfen
                     </label>
                     <div className="flex items-center gap-1.5">
@@ -1838,10 +1726,10 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                         type="button"
                         onClick={() => loadDriveFolders('travel')}
                         disabled={driveFoldersLoading}
-                        className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-semibold transition-colors ${
+                        className={`rp-btn h-7 px-2.5 text-[11px] ${
                           driveFolderMode === 'travel'
-                            ? 'sonar-travel-tag-emerald'
-                            : 'sonar-travel-surface-2 border-white/10 text-gray-300 hover:bg-[#1d273b]'
+                            ? 'rp-btn-primary'
+                            : 'rp-btn-secondary'
                         }`}
                       >
                         Reise-Ordner
@@ -1850,10 +1738,10 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                         type="button"
                         onClick={() => loadDriveFolders('all')}
                         disabled={driveFoldersLoading}
-                        className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-semibold transition-colors ${
+                        className={`rp-btn h-7 px-2.5 text-[11px] ${
                           driveFolderMode === 'all'
-                            ? 'sonar-travel-tag-cyan'
-                            : 'sonar-travel-surface-2 border-white/10 text-gray-300 hover:bg-[#1d273b]'
+                            ? 'rp-btn-marker'
+                            : 'rp-btn-secondary'
                         }`}
                       >
                         Alle Ordner
@@ -1864,7 +1752,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   <select
                     value={newTripDriveFolderId}
                     onChange={(e) => handleSelectNewTripDriveFolder(e.target.value)}
-                    className="w-full px-3 py-2 rounded-[8px] sonar-travel-surface-1 border border-white/10 text-xs text-white focus:outline-none focus:border-emerald-400/60"
+                    className="rp-input rp-input-sm"
                   >
                     <option value="">Ohne Drive-Ordner anlegen...</option>
                     {driveFolders.map((folder) => (
@@ -1876,16 +1764,16 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
                   {newTripDriveFolderId && (
                     <div className="space-y-1.5">
-                      <label className="flex items-center gap-2 text-[11px] text-gray-300 cursor-pointer">
+                      <label className="flex items-center gap-2 text-[11px] rp-text-2 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={newTripAutoSync}
                           onChange={(e) => setNewTripAutoSync(e.target.checked)}
-                          className="rounded border-white/20 bg-[#101622] text-emerald-500 focus:ring-emerald-500"
+                          className="rounded"
                         />
                         <span>Automatischen Cron-Sync direkt aktivieren</span>
                       </label>
-                      <p className="text-[11px] text-emerald-200/80">
+                      <p className="text-[11px] rp-text-3">
                         Start-/Enddatum, Ziel und Stationen werden beim Speichern automatisch aus den Dokumenten im Ordner gezogen.
                       </p>
                     </div>
@@ -1894,66 +1782,66 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">Reisetitel *</label>
+                <label className="block text-xs font-semibold rp-text-2 mb-1">Reisetitel *</label>
                 <input
                   type="text"
                   value={tripForm.title}
                   onChange={(e) => setTripForm({ ...tripForm, title: e.target.value })}
                   placeholder="z. B. Japan Rundreise 2027"
-                  className={inputBaseClass}
+                  className="rp-input"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">Reiseziel</label>
+                <label className="block text-xs font-semibold rp-text-2 mb-1">Reiseziel</label>
                 <input
                   type="text"
                   value={tripForm.destination}
                   onChange={(e) => setTripForm({ ...tripForm, destination: e.target.value })}
                   placeholder="z. B. Tokio, Kyoto, Osaka"
-                  className={inputBaseClass}
+                  className="rp-input"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Startdatum</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Startdatum</label>
                   <input
                     type="date"
                     value={tripForm.start_date}
                     onChange={(e) => setTripForm({ ...tripForm, start_date: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Enddatum</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Enddatum</label>
                   <input
                     type="date"
                     value={tripForm.end_date}
                     onChange={(e) => setTripForm({ ...tripForm, end_date: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Standard-Währung</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Standard-Währung</label>
                   <input
                     type="text"
                     value={tripForm.currency}
                     onChange={(e) => setTripForm({ ...tripForm, currency: e.target.value.toUpperCase() })}
                     maxLength={6}
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Status</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Status</label>
                   <select
                     value={tripForm.status}
                     onChange={(e) => setTripForm({ ...tripForm, status: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   >
                     {TRIP_STATUS_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -1968,21 +1856,21 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 <button
                   type="button"
                   onClick={() => setTripModalOpen(false)}
-                  className="min-h-[38px] px-4 py-2 rounded-[10px] sonar-travel-surface-3 hover:bg-[#25324a] border border-white/10 text-xs font-semibold text-gray-200 transition-colors"
+                  className="rp-btn rp-btn-secondary rp-btn-sm"
                 >
                   Abbrechen
                 </button>
                 <button
                   type="submit"
                   disabled={tripSaving}
-                  className="min-h-[38px] px-4 py-2 rounded-[10px] sonar-travel-btn-primary border border-white/15 disabled:opacity-50 text-xs font-bold text-white transition-all"
+                  className="rp-btn rp-btn-primary rp-btn-sm"
                 >
                   {tripSaving
                     ? !editingTripId && newTripDriveFolderId
                       ? 'Legt an & synchronisiert...'
                       : 'Speichert...'
                     : !editingTripId && newTripDriveFolderId
-                    ? 'Anlegen & aus Drive synchronisieren'
+                    ? 'Anlegen & synchronisieren'
                     : 'Speichern'}
                 </button>
               </div>
@@ -1995,44 +1883,44 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       {/* MODAL: STATION ANLEGEN / BEARBEITEN                                   */}
       {/* ===================================================================== */}
       {itemModalOpen && (
-        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="w-full max-w-xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto sonar-travel-surface-2 border border-white/15 rounded-[24px] p-4 sm:p-5 my-auto">
+        <div className="fixed inset-0 z-[1050] rp-backdrop backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rp-card rounded-[24px] p-4 sm:p-5 my-auto">
             <div className="flex items-center justify-between gap-2 mb-4">
-              <h3 className="text-base font-extrabold text-white">
+              <h3 className="text-base font-extrabold rp-text-1">
                 {editingItemId ? 'Station bearbeiten' : 'Neue Station hinzufügen'}
               </h3>
               <button
                 type="button"
                 onClick={() => setItemModalOpen(false)}
                 aria-label="Modal schließen"
-                className="min-w-[36px] min-h-[36px] rounded-[10px] hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors"
+                className="rp-btn rp-btn-ghost rp-btn-icon"
               >
-                <IconClose className="w-4 h-4" strokeWidth={2.2} />
+                <TravelIcon name="close" className="w-4 h-4" strokeWidth={2.2} />
               </button>
             </div>
 
             <form onSubmit={handleSaveItem} className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Kategorie</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Kategorie</label>
                   <select
                     value={itemForm.category}
                     onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   >
                     {ITEM_CATEGORY_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.icon} {opt.label}
+                        {opt.label}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Buchungsstatus</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Buchungsstatus</label>
                   <select
                     value={itemForm.booking_status}
                     onChange={(e) => setItemForm({ ...itemForm, booking_status: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   >
                     {BOOKING_STATUS_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -2044,85 +1932,85 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">Titel *</label>
+                <label className="block text-xs font-semibold rp-text-2 mb-1">Titel *</label>
                 <input
                   type="text"
                   value={itemForm.title}
                   onChange={(e) => setItemForm({ ...itemForm, title: e.target.value })}
-                  placeholder="z. B. Lufthansa LH716 FRA → HND oder Hotel Shinjuku"
-                  className={inputBaseClass}
+                  placeholder="z. B. Flug FRA – HND oder Hotel Shinjuku"
+                  className="rp-input"
                   required
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Anbieter</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Anbieter</label>
                   <input
                     type="text"
                     value={itemForm.provider}
                     onChange={(e) => setItemForm({ ...itemForm, provider: e.target.value })}
                     placeholder="Airline, Bahn, Fähre, Hotel"
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Buchungscode / Ref.</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Buchungscode / Ref.</label>
                   <input
                     type="text"
                     value={itemForm.booking_ref}
                     onChange={(e) => setItemForm({ ...itemForm, booking_ref: e.target.value })}
                     placeholder="z. B. ABC123"
-                    className={`${inputBaseClass} font-mono`}
+                    className="rp-input font-mono"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Startort / Abflug</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Startort / Abflug</label>
                   <input
                     type="text"
                     value={itemForm.location_from}
                     onChange={(e) => setItemForm({ ...itemForm, location_from: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Zielort / Adresse</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Zielort / Adresse</label>
                   <input
                     type="text"
                     value={itemForm.location_to}
                     onChange={(e) => setItemForm({ ...itemForm, location_to: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Start (Datum & Uhrzeit)</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Start (Datum & Uhrzeit)</label>
                   <input
                     type="datetime-local"
                     value={itemForm.starts_at}
                     onChange={(e) => setItemForm({ ...itemForm, starts_at: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Ende (Datum & Uhrzeit)</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Ende (Datum & Uhrzeit)</label>
                   <input
                     type="datetime-local"
                     value={itemForm.ends_at}
                     onChange={(e) => setItemForm({ ...itemForm, ends_at: e.target.value })}
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Kosten (Betrag)</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Kosten (Betrag)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -2130,11 +2018,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                     value={itemForm.cost_amount}
                     onChange={(e) => setItemForm({ ...itemForm, cost_amount: e.target.value })}
                     placeholder="0.00"
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1">Währung</label>
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Währung</label>
                   <input
                     type="text"
                     maxLength={6}
@@ -2142,34 +2030,34 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                     onChange={(e) =>
                       setItemForm({ ...itemForm, cost_currency: e.target.value.toUpperCase() })
                     }
-                    className={inputBaseClass}
+                    className="rp-input"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">Notizen</label>
+                <label className="block text-xs font-semibold rp-text-2 mb-1">Notizen</label>
                 <textarea
                   rows={3}
                   value={itemForm.notes}
                   onChange={(e) => setItemForm({ ...itemForm, notes: e.target.value })}
                   placeholder="Terminal, Gepäck, Stornierungsfrist, Treffpunkt..."
-                  className={inputBaseClass}
+                  className="rp-input"
                 />
               </div>
 
-              <label className="flex items-start gap-2.5 p-3 rounded-[14px] sonar-travel-tag-amber border cursor-pointer">
+              <label className="flex items-start gap-2.5 p-3 rounded-[14px] rp-badge-highlight border cursor-pointer">
                 <input
                   type="checkbox"
                   checked={Boolean(itemForm.is_locked)}
                   onChange={(e) =>
                     setItemForm({ ...itemForm, is_locked: e.target.checked })
                   }
-                  className="mt-0.5 rounded border-white/20 bg-[#101622] text-amber-500 focus:ring-amber-500"
+                  className="mt-0.5 rounded"
                 />
-                <span className="text-xs text-gray-200 leading-snug">
-                  <strong className="text-amber-200">🔒 Buchung sichern (Sync-Schutz):</strong>{' '}
-                  Geprüfte Daten einfrieren – wird beim nächsten Google-Drive-Sync übersprungen und nicht überschrieben.
+                <span className="text-xs rp-text-1 leading-snug font-normal whitespace-normal">
+                  <strong className="rp-text-highlight">Buchung sichern (Änderungsschutz):</strong>{' '}
+                  Geprüfte Angaben einfrieren – schützt die Station vor versehentlichem Löschen oder Überschreiben beim Synchronisieren.
                 </span>
               </label>
 
@@ -2177,14 +2065,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 <button
                   type="button"
                   onClick={() => setItemModalOpen(false)}
-                  className="min-h-[38px] px-4 py-2 rounded-[10px] sonar-travel-surface-3 hover:bg-[#25324a] border border-white/10 text-xs font-semibold text-gray-200 transition-colors"
+                  className="rp-btn rp-btn-secondary rp-btn-sm"
                 >
                   Abbrechen
                 </button>
                 <button
                   type="submit"
                   disabled={itemSaving}
-                  className="min-h-[38px] px-4 py-2 rounded-[10px] sonar-travel-btn-primary border border-white/15 disabled:opacity-50 text-xs font-bold text-white transition-all"
+                  className="rp-btn rp-btn-primary rp-btn-sm"
                 >
                   {itemSaving ? 'Speichert...' : 'Speichern'}
                 </button>
@@ -2198,22 +2086,25 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       {/* MODAL: JSON-IMPORT                                                    */}
       {/* ===================================================================== */}
       {importModalOpen && (
-        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="w-full max-w-xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto sonar-travel-surface-2 border border-white/15 rounded-[24px] p-4 sm:p-5 space-y-4 my-auto">
+        <div className="fixed inset-0 z-[1050] rp-backdrop backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rp-card rounded-[24px] p-4 sm:p-5 space-y-4 my-auto">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-extrabold text-white">📥 Reise-JSON importieren</h3>
+              <h3 className="text-base font-extrabold rp-text-1 flex items-center gap-2">
+                <TravelIcon name="upload" className="w-4 h-4 rp-text-marker" strokeWidth={2.2} />
+                <span>Reise-JSON importieren</span>
+              </h3>
               <button
                 type="button"
                 onClick={() => setImportModalOpen(false)}
                 aria-label="Modal schließen"
-                className="min-w-[36px] min-h-[36px] rounded-[10px] hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors"
+                className="rp-btn rp-btn-ghost rp-btn-icon"
               >
-                <IconClose className="w-4 h-4" strokeWidth={2.2} />
+                <TravelIcon name="close" className="w-4 h-4" strokeWidth={2.2} />
               </button>
             </div>
 
             <form onSubmit={handleRunJsonImport} className="space-y-4">
-              <div className="flex flex-wrap items-center gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3 text-xs rp-text-2">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="radio"
@@ -2237,19 +2128,19 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">
+                <label className="block text-xs font-semibold rp-text-2 mb-1">
                   .json-Datei auswählen (optional)
                 </label>
                 <input
                   type="file"
                   accept=".json,application/json"
                   onChange={handleJsonFileUpload}
-                  className="text-xs text-gray-300 max-w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-[8px] file:border file:border-white/10 file:bg-[#1d273b] file:text-cyan-300 hover:file:bg-[#25324a]"
+                  className="text-xs rp-text-2 max-w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-[8px] file:border file:border-current/20 file:bg-transparent file:font-semibold"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-300 mb-1">
+                <label className="block text-xs font-semibold rp-text-2 mb-1">
                   JSON-Inhalt
                 </label>
                 <textarea
@@ -2257,7 +2148,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   value={importJsonText}
                   onChange={(e) => setImportJsonText(e.target.value)}
                   placeholder='{"title": "Urlaub 2027", "flights": [...], "hotels": [...]}'
-                  className="w-full px-3 py-2 rounded-[10px] bg-[#0c111b] border border-white/10 text-xs font-mono text-gray-100 focus:outline-none focus:border-cyan-400/60"
+                  className="rp-input rp-input-sm font-mono"
                   required
                 />
               </div>
@@ -2266,14 +2157,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 <button
                   type="button"
                   onClick={() => setImportModalOpen(false)}
-                  className="min-h-[38px] px-4 py-2 rounded-[10px] sonar-travel-surface-3 hover:bg-[#25324a] border border-white/10 text-xs font-semibold text-gray-200 transition-colors"
+                  className="rp-btn rp-btn-secondary rp-btn-sm"
                 >
                   Abbrechen
                 </button>
                 <button
                   type="submit"
                   disabled={importSaving}
-                  className="min-h-[38px] px-4 py-2 rounded-[10px] sonar-travel-btn-cyan border border-white/15 disabled:opacity-50 text-xs font-bold text-white transition-all"
+                  className="rp-btn rp-btn-primary rp-btn-sm"
                 >
                   {importSaving ? 'Importiert...' : 'Import starten'}
                 </button>
@@ -2287,14 +2178,15 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
       {/* MODAL: OWNER ROLLEN-VERWALTUNG                                        */}
       {/* ===================================================================== */}
       {rolesModalOpen && isOwnerRole && (
-        <div className="fixed inset-0 z-[1050] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto sonar-travel-surface-2 border border-amber-400/30 rounded-[24px] p-4 sm:p-5 space-y-5 my-auto">
+        <div className="fixed inset-0 z-[1050] rp-backdrop backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rp-card rp-border-highlight rounded-[24px] p-4 sm:p-5 space-y-5 my-auto">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="text-base font-extrabold text-amber-300">
-                  🛡️ Owner-Rollensteuerung (travel_user_roles)
+                <h3 className="text-base font-extrabold rp-text-highlight flex items-center gap-2">
+                  <TravelIcon name="shield" className="w-4 h-4" strokeWidth={2.2} />
+                  <span>Owner-Rollensteuerung (travel_user_roles)</span>
                 </h3>
-                <p className="text-[11px] text-gray-400">
+                <p className="text-[11px] rp-text-3">
                   Verwaltet Eigennutzung (owner), Tester (tester) & Fremdnutzer (external) via FORCE RLS.
                 </p>
               </div>
@@ -2302,33 +2194,33 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 type="button"
                 onClick={() => setRolesModalOpen(false)}
                 aria-label="Modal schließen"
-                className="min-w-[36px] min-h-[36px] shrink-0 rounded-[10px] hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors"
+                className="rp-btn rp-btn-ghost rp-btn-icon shrink-0"
               >
-                <IconClose className="w-4 h-4" strokeWidth={2.2} />
+                <TravelIcon name="close" className="w-4 h-4" strokeWidth={2.2} />
               </button>
             </div>
 
             <form
               onSubmit={handleSaveRole}
-              className="p-3.5 rounded-[14px] bg-[#0c111b] border border-white/10 grid grid-cols-1 sm:grid-cols-12 gap-3"
+              className="p-3.5 rounded-[14px] rp-card-inset grid grid-cols-1 sm:grid-cols-12 gap-3"
             >
               <div className="sm:col-span-6">
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">User-UUID *</label>
+                <label className="block text-[11px] font-semibold rp-text-2 mb-1">User-UUID *</label>
                 <input
                   type="text"
                   value={roleForm.user_id}
                   onChange={(e) => setRoleForm({ ...roleForm, user_id: e.target.value })}
                   placeholder="UUID aus auth.users"
-                  className={`${compactInputClass} font-mono`}
+                  className="rp-input rp-input-sm font-mono"
                   required
                 />
               </div>
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">Rolle</label>
+                <label className="block text-[11px] font-semibold rp-text-2 mb-1">Rolle</label>
                 <select
                   value={roleForm.role}
                   onChange={(e) => setRoleForm({ ...roleForm, role: e.target.value })}
-                  className={compactInputClass}
+                  className="rp-input rp-input-sm"
                 >
                   <option value="owner">owner (Eigennutzung)</option>
                   <option value="tester">tester (Tester)</option>
@@ -2336,11 +2228,11 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 </select>
               </div>
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">Status</label>
+                <label className="block text-[11px] font-semibold rp-text-2 mb-1">Status</label>
                 <select
                   value={roleForm.status}
                   onChange={(e) => setRoleForm({ ...roleForm, status: e.target.value })}
-                  className={compactInputClass}
+                  className="rp-input rp-input-sm"
                 >
                   <option value="active">active</option>
                   <option value="suspended">suspended</option>
@@ -2348,7 +2240,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                 </select>
               </div>
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                <label className="block text-[11px] font-semibold rp-text-2 mb-1">
                   Max. Reisen (leer = ∞)
                 </label>
                 <input
@@ -2356,35 +2248,35 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                   min="0"
                   value={roleForm.max_trips}
                   onChange={(e) => setRoleForm({ ...roleForm, max_trips: e.target.value })}
-                  className={compactInputClass}
+                  className="rp-input rp-input-sm"
                 />
               </div>
               <div className="sm:col-span-4">
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                <label className="block text-[11px] font-semibold rp-text-2 mb-1">
                   Ablaufdatum (optional)
                 </label>
                 <input
                   type="datetime-local"
                   value={roleForm.expires_at}
                   onChange={(e) => setRoleForm({ ...roleForm, expires_at: e.target.value })}
-                  className={compactInputClass}
+                  className="rp-input rp-input-sm"
                 />
               </div>
               <div className="sm:col-span-5">
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">Notiz</label>
+                <label className="block text-[11px] font-semibold rp-text-2 mb-1">Notiz</label>
                 <input
                   type="text"
                   value={roleForm.notes}
                   onChange={(e) => setRoleForm({ ...roleForm, notes: e.target.value })}
                   placeholder="z. B. Beta-Tester"
-                  className={compactInputClass}
+                  className="rp-input rp-input-sm"
                 />
               </div>
               <div className="sm:col-span-12 flex justify-end">
                 <button
                   type="submit"
                   disabled={roleSaving}
-                  className="min-h-[36px] px-4 py-1.5 rounded-[10px] sonar-travel-btn-amber border border-white/15 disabled:opacity-50 text-xs font-bold text-white transition-all"
+                  className="rp-btn rp-btn-primary rp-btn-sm"
                 >
                   {roleSaving ? 'Speichert...' : 'Rolle speichern / aktualisieren'}
                 </button>
@@ -2393,28 +2285,23 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 
             <div className="max-h-72 overflow-y-auto space-y-2">
               {rolesLoading ? (
-                <p className="text-xs text-gray-400 text-center py-4">Rollen werden geladen...</p>
+                <p className="text-xs rp-text-3 text-center py-4">Rollen werden geladen...</p>
               ) : (
                 allRoles.map((r) => {
-                  const meta = TRAVEL_ROLE_META[r.role] || {
-                    label: r.role,
-                    badgeClass: 'bg-white/5 text-gray-300 border-white/10',
-                  };
+                  const metaLabel = TRAVEL_ROLE_META[r.role]?.label || r.role;
                   const isSelf = r.user_id === userId;
                   return (
                     <div
                       key={r.user_id}
-                      className="p-3 rounded-[14px] bg-[#0c111b] border border-white/10 flex flex-wrap items-center justify-between gap-2"
+                      className="p-3 rounded-[14px] rp-card-inset flex flex-wrap items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-mono text-gray-200 break-all">{r.user_id}</span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.badgeClass}`}>
-                            {meta.label}
-                          </span>
-                          <span className="text-[10px] text-gray-400">Status: {r.status}</span>
+                          <span className="text-xs font-mono rp-text-1 break-all">{r.user_id}</span>
+                          <span className={getRoleBadgeTone(r.role)}>{metaLabel}</span>
+                          <span className="text-[10px] rp-text-3">Status: {r.status}</span>
                         </div>
-                        <p className="text-[11px] text-gray-400 mt-0.5">
+                        <p className="text-[11px] rp-text-3 mt-0.5">
                           Max. Reisen: {r.max_trips === null ? '∞' : r.max_trips}
                           {r.expires_at ? ` • Läuft ab: ${formatDateTime(r.expires_at)}` : ''}
                           {r.notes ? ` • ${r.notes}` : ''}
@@ -2434,7 +2321,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                               notes: r.notes || '',
                             })
                           }
-                          className="px-2.5 py-1 rounded-[8px] sonar-travel-surface-3 hover:bg-[#25324a] border border-white/10 text-[11px] font-semibold text-gray-200 transition-colors"
+                          className="rp-btn rp-btn-secondary h-8 px-2.5 text-[11px]"
                         >
                           Laden
                         </button>
@@ -2442,7 +2329,7 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
                           <button
                             type="button"
                             onClick={() => handleDeleteRole(r.user_id)}
-                            className="px-2.5 py-1 rounded-[8px] sonar-travel-tag-red border hover:brightness-110 text-[11px] font-semibold transition-all"
+                            className="rp-btn rp-btn-danger h-8 px-2.5 text-[11px]"
                           >
                             Löschen
                           </button>
@@ -2461,14 +2348,14 @@ function TravelWorkspace({ session, roleRow, onSignOut, onExitTravel }) {
 }
 
 // =============================================================================
-// LOGIN-FREIE NUR-LESEN-ANSICHT FÜR ALEXANDER (?share=<token>)
+// LOGIN-FREIE NUR-LESEN-ANSICHT FÜR MITREISENDE (?share=<token>)
 // =============================================================================
 
-function SharedTripGuestView({ shareToken }) {
+function SharedTripGuestView({ shareToken, theme, onToggleTheme }) {
   const isOffline = useOnlineStatus();
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
-  const [guestLabel, setGuestLabel] = useState('Gast');
+  const [guestLabel, setGuestLabel] = useState('Mitreisender');
   const [trip, setTrip] = useState(null);
   const [items, setItems] = useState([]);
   const [documents, setDocuments] = useState([]);
@@ -2496,14 +2383,14 @@ function SharedTripGuestView({ shareToken }) {
         : Array.isArray(data.trip?.metadata_json?.drive_documents)
         ? data.trip.metadata_json.drive_documents
         : [];
-      setGuestLabel(data.label || 'Gast');
+      setGuestLabel(data.label || 'Mitreisender');
       setTrip(data.trip);
       setItems(loadedItems);
       setDocuments(loadedDocs);
       const nowIso = new Date().toISOString();
       setOfflineCachedAt(nowIso);
       saveTripOfflineCache(cacheKey, {
-        label: data.label || 'Gast',
+        label: data.label || 'Mitreisender',
         trip: data.trip,
         items: loadedItems,
         documents: loadedDocs,
@@ -2516,7 +2403,7 @@ function SharedTripGuestView({ shareToken }) {
           : Array.isArray(cached.trip?.metadata_json?.drive_documents)
           ? cached.trip.metadata_json.drive_documents
           : [];
-        setGuestLabel(cached.label || 'Gast');
+        setGuestLabel(cached.label || 'Mitreisender');
         setTrip(cached.trip);
         setItems(Array.isArray(cached.items) ? cached.items : []);
         setDocuments(cachedDocs);
@@ -2552,42 +2439,46 @@ function SharedTripGuestView({ shareToken }) {
         await openMirroredTravelDocument({
           doc,
           shareToken,
+          theme,
           onError: (msg) => setDocErrorMsg(msg),
         });
       } finally {
         setOpeningDocId(null);
       }
     },
-    [openingDocId, isOffline, shareToken]
+    [openingDocId, isOffline, shareToken, theme]
   );
 
   const totals = useMemo(() => calculateTripTotals(items), [items]);
   const navTabs = [
-    { id: 'stops', label: 'Stationen', icon: '📍' },
-    { id: 'tickets', label: 'Tickets', icon: '🎫' },
+    { id: 'stops', label: 'Stationen', icon: 'pin' },
+    { id: 'tickets', label: 'Tickets', icon: 'ticket' },
   ];
 
   return (
-    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden sonar-travel-surface-0 text-gray-100 font-sans flex flex-col pb-24 sm:pb-6">
-      <style>{TRAVEL_UI_STYLES}</style>
+    <div
+      data-theme={theme}
+      className="rp-root min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden font-sans flex flex-col pb-24 sm:pb-6"
+    >
+      <TravelThemeStyles />
 
-      <header className="sticky top-0 z-30 w-full max-w-full bg-[#101622]/95 backdrop-blur-md border-b border-white/10 px-2.5 sm:px-6 py-2 sm:py-2.5">
+      <header className="sticky top-0 z-30 w-full max-w-full rp-header-bar backdrop-blur-md border-b px-2.5 sm:px-6 py-2 sm:py-2.5">
         <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[12px] sm:rounded-[14px] sonar-travel-brand-orb border border-white/15 flex items-center justify-center text-base sm:text-lg shrink-0">
-              🧭
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[12px] rp-brand-orb flex items-center justify-center shrink-0">
+              <TravelIcon name="compass" className="w-4 h-4 sm:w-[18px] sm:h-[18px]" strokeWidth={2.1} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
-                <h1 className="text-xs sm:text-base font-extrabold text-white truncate min-w-0">
+                <h1 className="text-xs sm:text-base font-extrabold rp-text-1 truncate min-w-0">
                   {trip ? trip.title : 'SONAR Reiseplaner'}
                 </h1>
-                <span className="shrink-0 text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full border sonar-travel-tag-cyan">
+                <span className="rp-badge rp-badge-marker shrink-0">
                   {guestLabel}
                 </span>
               </div>
               {trip && (
-                <p className="text-[10px] sm:text-[11px] text-gray-400 truncate">
+                <p className="text-[10px] sm:text-[11px] rp-text-3 truncate">
                   {formatDateRange(trip.start_date, trip.end_date)}
                   {Object.keys(totals).length > 0
                     ? ` • ${Object.entries(totals)
@@ -2599,7 +2490,7 @@ function SharedTripGuestView({ shareToken }) {
             </div>
           </div>
 
-          <nav className="hidden sm:flex items-center gap-1 bg-[#090d14] p-1 rounded-[12px] border border-white/10 shrink-0">
+          <nav className="hidden sm:flex items-center gap-1 rp-surface-0 p-1 rounded-[12px] border rp-border shrink-0">
             {navTabs.map((t) => (
               <button
                 key={t.id}
@@ -2607,56 +2498,79 @@ function SharedTripGuestView({ shareToken }) {
                 onClick={() => setActiveView(t.id)}
                 className={`px-3 py-1.5 rounded-[8px] text-xs font-bold transition-colors flex items-center gap-1.5 ${
                   activeView === t.id
-                    ? 'sonar-travel-btn-primary text-white'
-                    : 'text-gray-400 hover:text-gray-100 hover:bg-white/[0.04]'
+                    ? 'rp-btn-primary'
+                    : 'rp-text-2 hover:rp-text-1'
                 }`}
               >
-                <span>{t.icon}</span>
+                <TravelIcon name={t.icon} className="w-3.5 h-3.5" strokeWidth={2.1} />
                 <span>{t.label}</span>
               </button>
             ))}
           </nav>
 
-          <button
-            type="button"
-            onClick={loadSharedTrip}
-            disabled={loading}
-            aria-label="Reisedaten neu laden"
-            className="min-h-[34px] min-w-[34px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-[10px] sonar-travel-surface-2 hover:bg-[#1d273b] disabled:opacity-50 border border-white/10 text-xs font-semibold text-gray-200 flex items-center justify-center shrink-0 transition-colors"
-          >
-            <span
-              key={loading ? 'guest-loading' : 'guest-idle'}
-              className={`sonar-icon-swap sonar-icon-swap-enter ${loading ? 'animate-spin' : ''}`}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? 'Zum hellen Modus wechseln' : 'Zum dunklen Modus wechseln'}
+              aria-label={theme === 'dark' ? 'Zum hellen Modus wechseln' : 'Zum dunklen Modus wechseln'}
+              className="rp-btn rp-btn-secondary rp-btn-icon"
             >
-              <IconRefresh className="w-3.5 h-3.5" strokeWidth={2.1} />
-            </span>
-          </button>
+              <span key={theme} className="rp-icon-swap">
+                <TravelIcon
+                  name={theme === 'dark' ? 'sun' : 'moon'}
+                  className="w-4 h-4"
+                  strokeWidth={2}
+                />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={loadSharedTrip}
+              disabled={loading}
+              aria-label="Reisedaten neu laden"
+              className="rp-btn rp-btn-secondary rp-btn-icon"
+            >
+              <span
+                key={loading ? 'guest-loading' : 'guest-idle'}
+                className={`rp-icon-swap ${loading ? 'animate-spin' : ''}`}
+              >
+                <TravelIcon name="refresh" className="w-3.5 h-3.5" strokeWidth={2.2} />
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 py-3 sm:py-4 flex-1">
         {loading && !trip ? (
-          <div className="p-8 sm:p-10 rounded-[24px] sonar-travel-surface-1 border border-white/10 text-center text-xs sm:text-sm text-gray-400">
+          <div className="p-8 sm:p-10 rounded-[22px] rp-card text-center text-xs sm:text-sm rp-text-3">
             Reiseplan wird geladen...
           </div>
         ) : errorMsg && !trip ? (
-          <div className="p-6 sm:p-8 rounded-[24px] sonar-travel-surface-1 border border-red-400/30 text-center space-y-2.5">
-            <div className="text-3xl">🔒</div>
-            <h2 className="text-sm sm:text-base font-bold text-white">Reiselink nicht verfügbar</h2>
-            <p className="text-xs text-red-200 break-words">{errorMsg}</p>
+          <div className="p-6 sm:p-8 rounded-[22px] rp-card rp-border-danger text-center space-y-2.5">
+            <div className="w-11 h-11 mx-auto rounded-[12px] rp-badge-danger border flex items-center justify-center">
+              <TravelIcon name="lock" className="w-5 h-5" strokeWidth={2} />
+            </div>
+            <h2 className="text-sm sm:text-base font-bold rp-text-1">Reiselink nicht verfügbar</h2>
+            <p className="text-xs rp-text-danger break-words">{errorMsg}</p>
           </div>
         ) : (
           <>
             {docErrorMsg && (
-              <div className="mb-2.5 p-2.5 rounded-[14px] sonar-travel-tag-red border text-[11px] flex items-center justify-between gap-2">
-                <span className="min-w-0 break-words">⚠️ {docErrorMsg}</span>
+              <div className="mb-2.5 p-2.5 rounded-[14px] rp-badge-danger border text-[11px] flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 min-w-0">
+                  <TravelIcon name="alert" className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                  <span className="min-w-0 break-words">{docErrorMsg}</span>
+                </span>
                 <button
                   type="button"
                   onClick={() => setDocErrorMsg('')}
                   aria-label="Fehlermeldung schließen"
-                  className="shrink-0 p-1 rounded-[6px] hover:bg-white/10 transition-colors"
+                  className="rp-btn rp-btn-ghost w-7 h-7 p-0 shrink-0"
                 >
-                  <IconClose className="w-3.5 h-3.5" strokeWidth={2.3} />
+                  <TravelIcon name="close" className="w-3.5 h-3.5" strokeWidth={2.3} />
                 </button>
               </div>
             )}
@@ -2669,6 +2583,7 @@ function SharedTripGuestView({ shareToken }) {
               selectedItemId={selectedItemId}
               onSelectItem={(item) => setSelectedItemId(item ? item.id : null)}
               canEdit={false}
+              isOwnerRole={false}
               isReadOnlyGuest={true}
               onOpenDocument={handleOpenGuestDocument}
               openingDocId={openingDocId}
@@ -2681,19 +2596,19 @@ function SharedTripGuestView({ shareToken }) {
       </main>
 
       {/* MOBILE BOTTOM-NAV FÜR GÄSTE (2 TABS, OHNE TECHNIK-MENÜ + SAFE-AREA) */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 w-full max-w-[100vw] z-40 bg-[#101622]/95 backdrop-blur-md border-t border-white/10 px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-2 gap-1">
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 w-full max-w-[100vw] z-40 rp-header-bar backdrop-blur-md border-t px-1.5 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-2 gap-1">
         {navTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setActiveView(t.id)}
-            className={`min-w-0 min-h-[44px] py-1.5 rounded-[12px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+            className={`min-w-0 min-h-[44px] py-1.5 rounded-[10px] border flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
               activeView === t.id
-                ? 'sonar-travel-tag-emerald'
-                : 'border-transparent text-gray-400 active:bg-white/5'
+                ? 'rp-badge-brand'
+                : 'border-transparent rp-text-2'
             }`}
           >
-            <span className="text-sm leading-none">{t.icon}</span>
+            <TravelIcon name={t.icon} className="w-4 h-4" strokeWidth={2.1} />
             <span className="truncate max-w-full px-1">{t.label}</span>
           </button>
         ))}
@@ -2703,10 +2618,12 @@ function SharedTripGuestView({ shareToken }) {
 }
 
 // =============================================================================
-// EXPORT-WRAPPER (?share= & STILLE OWNER-AUSNAHMEREGEL)
+// EXPORT-WRAPPER (?share=, HELL/DUNKEL-THEME & STILLE OWNER-AUSNAHMEREGEL)
 // =============================================================================
 
 export default function TravelPlannerApp({ session, onExitTravel }) {
+  const { theme, toggleTheme } = useTravelTheme();
+
   const shareToken = useMemo(() => {
     try {
       return (new URLSearchParams(window.location.search).get('share') || '').trim();
@@ -2755,17 +2672,30 @@ export default function TravelPlannerApp({ session, onExitTravel }) {
   }, [session?.user, shareToken]);
 
   if (shareToken) {
-    return <SharedTripGuestView shareToken={shareToken} />;
+    return (
+      <SharedTripGuestView
+        shareToken={shareToken}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+    );
   }
 
   return (
-    <TravelAuthGate session={session} onExitTravel={onExitTravel}>
+    <TravelAuthGate
+      session={session}
+      onExitTravel={onExitTravel}
+      theme={theme}
+      onToggleTheme={toggleTheme}
+    >
       {({ session: authedSession, roleRow, onSignOut }) => (
         <TravelWorkspace
           session={authedSession}
           roleRow={roleRow}
           onSignOut={onSignOut}
           onExitTravel={onExitTravel}
+          theme={theme}
+          onToggleTheme={toggleTheme}
         />
       )}
     </TravelAuthGate>
