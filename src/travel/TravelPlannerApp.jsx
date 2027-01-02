@@ -358,6 +358,9 @@ function TravelWorkspace({
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_ITEM_FORM);
   const [itemSaving, setItemSaving] = useState(false);
+  const [itemDocUploading, setItemDocUploading] = useState(false);
+  const [itemDocExtractFields, setItemDocExtractFields] = useState(true);
+  const [pendingNewItemDocFile, setPendingNewItemDocFile] = useState(null);
 
   const [shareUserId, setShareUserId] = useState('');
   const [sharePermission, setSharePermission] = useState('read');
@@ -988,7 +991,10 @@ function TravelWorkspace({
     );
   }, [selectedTrip, shares, userId]);
 
-  const tripTotals = useMemo(() => calculateTripTotals(items), [items]);
+  const tripTotals = useMemo(
+    () => calculateTripTotals(items, selectedTripDocuments),
+    [items, selectedTripDocuments]
+  );
 
   // --- REISE ANLEGEN / BEARBEITEN / LÖSCHEN ---
   const openCreateTripModal = () => {
@@ -1149,6 +1155,8 @@ function TravelWorkspace({
   // --- STATION ANLEGEN / BEARBEITEN / LÖSCHEN ---
   const openCreateItemModal = () => {
     setEditingItemId(null);
+    setPendingNewItemDocFile(null);
+    setItemDocExtractFields(true);
     setItemForm({
       ...EMPTY_ITEM_FORM,
       cost_currency: selectedTrip?.currency || 'EUR',
@@ -1158,6 +1166,8 @@ function TravelWorkspace({
 
   const openEditItemModal = (item) => {
     setEditingItemId(item.id);
+    setPendingNewItemDocFile(null);
+    setItemDocExtractFields(true);
     setItemForm({
       category: item.category || 'other',
       title: item.title || '',
@@ -1174,6 +1184,79 @@ function TravelWorkspace({
       is_locked: Boolean(item.is_locked),
     });
     setItemModalOpen(true);
+  };
+
+  // Stufe 8.1j: Direkter Beleg-/Buchungs-PDF-Upload an einer Station (direkt in Supabase Storage)
+  const uploadDocumentToItem = async (file, targetItemId, shouldRefreshForm = true) => {
+    if (!file || !selectedTrip?.id || !targetItemId) return false;
+    if (isOffline) {
+      showError('Offline-Modus aktiv – Beleg-Upload braucht kurz Internet.');
+      return false;
+    }
+    if (file.size > LOCAL_TRAVEL_MAX_FILE_BYTES) {
+      showError(`Die Datei „${file.name}“ ist größer als 8 MB.`);
+      return false;
+    }
+
+    setItemDocUploading(true);
+    try {
+      const base64Data = await readFileAsBase64(file);
+      const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+        body: {
+          action: 'upload_item_document',
+          trip_id: selectedTrip.id,
+          item_id: targetItemId,
+          file_name: file.name,
+          mime_type: guessMimeTypeFromFile(file),
+          base64_data: base64Data,
+          extract_fields: Boolean(itemDocExtractFields),
+        },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+
+      const [, freshItems] = await Promise.all([
+        loadTrips(),
+        listTripItems(selectedTrip.id),
+      ]);
+      setItems(freshItems);
+      saveTripOfflineCache(`trip_${selectedTrip.id}`, { items: freshItems });
+
+      if (shouldRefreshForm) {
+        const refreshed = freshItems.find((it) => it.id === targetItemId);
+        if (refreshed) {
+          setItemForm({
+            category: refreshed.category || 'other',
+            title: refreshed.title || '',
+            provider: refreshed.provider || '',
+            booking_ref: refreshed.booking_ref || '',
+            location_from: refreshed.location_from || '',
+            location_to: refreshed.location_to || '',
+            starts_at: toDateTimeLocalInput(refreshed.starts_at),
+            ends_at: toDateTimeLocalInput(refreshed.ends_at),
+            cost_amount: refreshed.cost_amount ?? '',
+            cost_currency: refreshed.cost_currency || selectedTrip?.currency || 'EUR',
+            booking_status: refreshed.booking_status || 'booked',
+            notes: refreshed.notes || '',
+            is_locked: Boolean(refreshed.is_locked),
+          });
+        }
+      }
+
+      showSuccess(
+        data?.was_locked
+          ? `Beleg „${file.name}“ in Supabase gesichert & angehängt (gesicherte Datenfelder blieben unangetastet).`
+          : data?.extracted_applied
+          ? `Beleg „${file.name}“ in Supabase gesichert & Buchungsdaten automatisch übernommen.`
+          : `Beleg „${file.name}“ in Supabase gesichert & mit der Station verknüpft.`
+      );
+      return true;
+    } catch (err) {
+      showError(err?.message || 'Beleg konnte nicht hochgeladen werden.');
+      return false;
+    } finally {
+      setItemDocUploading(false);
+    }
   };
 
   const handleSaveItem = async (e) => {
@@ -1210,15 +1293,22 @@ function TravelWorkspace({
         if (lockErr) throw lockErr;
       }
 
-      showSuccess(
-        editingItemId
-          ? itemForm.is_locked
-            ? 'Station aktualisiert & gesichert (Sync-Schutz aktiv).'
-            : 'Station aktualisiert.'
-          : itemForm.is_locked
-          ? 'Station hinzugefügt & gesichert (Sync-Schutz aktiv).'
-          : 'Station hinzugefügt.'
-      );
+      if (!editingItemId && targetId && pendingNewItemDocFile) {
+        const fileToAttach = pendingNewItemDocFile;
+        setPendingNewItemDocFile(null);
+        await uploadDocumentToItem(fileToAttach, targetId, false);
+      } else {
+        showSuccess(
+          editingItemId
+            ? itemForm.is_locked
+              ? 'Station aktualisiert & gesichert (Sync-Schutz aktiv).'
+              : 'Station aktualisiert.'
+            : itemForm.is_locked
+            ? 'Station hinzugefügt & gesichert (Sync-Schutz aktiv).'
+            : 'Station hinzugefügt.'
+        );
+      }
+
       setItemModalOpen(false);
       await loadTripDetails(selectedTrip.id);
     } catch (err) {
@@ -2374,6 +2464,97 @@ function TravelWorkspace({
                 />
               </div>
 
+              {/* STUFE 8.1j: DIREKTER BUCHUNGSBELEG-UPLOAD IN SUPABASE STORAGE */}
+              <div className="p-3 rounded-[14px] rp-card-inset rp-border-brand space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold rp-text-brand flex items-center gap-1.5">
+                    <TravelIcon name="upload" className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <span>Buchungs-PDF / Beleg direkt anhängen</span>
+                  </span>
+                  {editingItemId && (() => {
+                    const cur = items.find((it) => it.id === editingItemId);
+                    const cnt = Array.isArray(cur?.details_json?.documents)
+                      ? cur.details_json.documents.length
+                      : 0;
+                    return cnt > 0 ? (
+                      <span className="rp-badge rp-badge-brand">
+                        {cnt} Beleg{cnt === 1 ? '' : 'e'} verknüpft
+                      </span>
+                    ) : null;
+                  })()}
+                </div>
+
+                <p className="text-[11px] rp-text-3 leading-snug">
+                  {editingItemId
+                    ? 'Lade ein fehlendes Buchungs-PDF oder Ticket direkt hier hoch – es wird sofort sicher in Supabase gespeichert und vorne an dieser Station verknüpft.'
+                    : 'Optional: Wähle ein Buchungs-PDF aus – es wird direkt beim Anlegen in Supabase gesichert und an dieser Station verknüpft.'}
+                </p>
+
+                <label className="flex items-center gap-2 text-[11px] rp-text-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={itemDocExtractFields}
+                    onChange={(e) => setItemDocExtractFields(e.target.checked)}
+                    disabled={Boolean(itemForm.is_locked)}
+                    className="rounded"
+                  />
+                  <span>
+                    {itemForm.is_locked
+                      ? 'Station ist gesichert – Beleg wird angehängt, ohne Daten zu überschreiben'
+                      : 'Buchungsnummer, Preis (PDF-Vorrang) & Status automatisch aus PDF übernehmen'}
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    className={`rp-btn rp-btn-secondary rp-btn-sm cursor-pointer ${
+                      itemDocUploading || itemSaving ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <TravelIcon
+                      name={itemDocUploading ? 'refresh' : 'file'}
+                      className={`w-3.5 h-3.5 ${itemDocUploading ? 'animate-spin' : ''}`}
+                      strokeWidth={2.1}
+                    />
+                    <span>
+                      {itemDocUploading
+                        ? 'Lädt hoch & liest PDF...'
+                        : editingItemId
+                        ? 'PDF / Beleg jetzt hochladen'
+                        : pendingNewItemDocFile
+                        ? `Ausgewählt: ${pendingNewItemDocFile.name}`
+                        : 'PDF / Beleg auswählen'}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp,.heic"
+                      disabled={itemDocUploading || itemSaving}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        if (editingItemId) {
+                          await uploadDocumentToItem(file, editingItemId, true);
+                        } else {
+                          setPendingNewItemDocFile(file);
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {!editingItemId && pendingNewItemDocFile && (
+                    <button
+                      type="button"
+                      onClick={() => setPendingNewItemDocFile(null)}
+                      className="rp-btn rp-btn-ghost h-8 px-2 text-[11px]"
+                    >
+                      Entfernen
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <label className="flex items-start gap-2.5 p-3 rounded-[14px] rp-badge-highlight border cursor-pointer">
                 <input
                   type="checkbox"
@@ -2777,7 +2958,10 @@ function SharedTripGuestView({ shareToken, theme, onToggleTheme }) {
     [openingDocId, isOffline, shareToken, theme]
   );
 
-  const totals = useMemo(() => calculateTripTotals(items), [items]);
+  const totals = useMemo(
+    () => calculateTripTotals(items, documents),
+    [items, documents]
+  );
   const navTabs = [
     { id: 'stops', label: 'Stationen', icon: 'pin' },
     { id: 'tickets', label: 'Tickets', icon: 'ticket' },
