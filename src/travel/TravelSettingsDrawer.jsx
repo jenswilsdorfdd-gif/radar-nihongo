@@ -1,5 +1,5 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1e/8.1i: Technik- & Verwaltungs-Menü
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1e–8.1j: Technik- & Verwaltungs-Menü
 // Datei: src/travel/TravelSettingsDrawer.jsx
 // Zweck: Lagert alle technischen und administrativen Funktionen sauber von der
 //        Startseite aus (Reisen-Wechsel, Google-Drive-Ordner & Auto-Cron für
@@ -79,6 +79,13 @@ export default function TravelSettingsDrawer({
   driveSyncing = false,
   onLoadDriveFolders,
   onSyncDriveNow,
+  // Stufe 8.1j: Manueller Drive-Link (Variante B) & Lokaler Ordner-/Datei-Upload (Variante A)
+  manualDriveFolderInput = '',
+  onChangeManualDriveFolderInput,
+  onSyncManualDriveLink,
+  localUploading = false,
+  localUploadProgress = '',
+  onUploadLocalFiles,
   // Allgemeiner Nur-Lesen-Reiselink für Mitreisende (inkl. Abwärts-Aliase)
   guestLink = null,
   guestLinkLabel = 'Mitreisender',
@@ -125,7 +132,7 @@ export default function TravelSettingsDrawer({
     { id: 'trips', label: 'Reisen', icon: 'suitcase' },
     ...(isOwnerRole
       ? [{ id: 'drive', label: 'Drive & Import', icon: 'cloud' }]
-      : [{ id: 'drive', label: 'Import', icon: 'upload' }]),
+      : [{ id: 'drive', label: 'Ordner & Import', icon: 'folder' }]),
     { id: 'share', label: 'Teilen', icon: 'share' },
     { id: 'account', label: 'Konto', icon: 'settings' },
   ];
@@ -150,8 +157,8 @@ export default function TravelSettingsDrawer({
             <h2 className="text-base font-extrabold rp-text-1 truncate">Menü & Einstellungen</h2>
             <p className="text-[11px] rp-text-3 truncate">
               {isOwnerRole
-                ? 'Reisen, Google Drive, JSON-Import, Teilen & Konto'
-                : 'Reisen, JSON-Import, Teilen & Kontoeinstellungen'}
+                ? 'Reisen, Ordner-Import, Google Drive, Teilen & Konto'
+                : 'Reisen, Ordner-/Drive-Import, Teilen & Konto'}
             </p>
           </div>
           <button
@@ -322,10 +329,194 @@ export default function TravelSettingsDrawer({
           )}
 
           {/* =============================================================== */}
-          {/* 2. GOOGLE DRIVE SYNC (OWNER) & JSON-IMPORT (ALLE NUTZER)        */}
+          {/* 2. LOKALER ORDNER-UPLOAD, GOOGLE DRIVE & JSON-IMPORT            */}
           {/* =============================================================== */}
           {section === 'drive' && (
             <div className="space-y-4 min-w-0">
+              {/* VARIANTE A: LOKALER ORDNER / DATEIEN VOM EIGENEN GERÄT (ALLE NUTZER) */}
+              {onUploadLocalFiles && (
+                <div className="p-3.5 sm:p-4 rounded-[18px] rp-card-inset rp-border-brand space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider rp-text-brand flex items-center gap-1.5">
+                    <TravelIcon name="folder" className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <span>Lokaler Ordner & Buchungs-PDFs</span>
+                  </h3>
+                  <p className="text-[11px] rp-text-2 leading-relaxed">
+                    Befülle die aktuelle Reise direkt aus einem Ordner vom Computer oder mit PDFs/Tickets vom Smartphone – Buchungs-PDFs haben bei Preisen automatisch Vorrang.
+                  </p>
+
+                  {!selectedTrip ? (
+                    <p className="text-[11px] rp-text-highlight">
+                      Bitte zuerst eine Reise auswählen oder anlegen.
+                    </p>
+                  ) : !canEditSelectedTrip ? (
+                    <p className="text-[11px] rp-text-3">
+                      Nur-Lesen-Reise – Datei-Upload ist nur mit Bearbeitungsrechten möglich.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <label
+                          className={`rp-btn rp-btn-primary rp-btn-sm cursor-pointer ${
+                            localUploading || driveSyncing ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          <TravelIcon name="folder" className="w-3.5 h-3.5" strokeWidth={2.1} />
+                          <span>Ordner wählen</span>
+                          <input
+                            type="file"
+                            multiple
+                            webkitdirectory=""
+                            directory=""
+                            disabled={localUploading || driveSyncing}
+                            onChange={(e) => {
+                              const picked = e.target.files;
+                              if (picked && picked.length > 0) {
+                                onUploadLocalFiles(picked);
+                              }
+                              e.target.value = '';
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+
+                        <label
+                          className={`rp-btn rp-btn-secondary rp-btn-sm cursor-pointer ${
+                            localUploading || driveSyncing ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          <TravelIcon name="upload" className="w-3.5 h-3.5" strokeWidth={2.1} />
+                          <span>Dateien wählen</span>
+                          <input
+                            type="file"
+                            multiple
+                            accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.csv,.txt,.md,.json"
+                            disabled={localUploading || driveSyncing}
+                            onChange={(e) => {
+                              const picked = e.target.files;
+                              if (picked && picked.length > 0) {
+                                onUploadLocalFiles(picked);
+                              }
+                              e.target.value = '';
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      {localUploading && (
+                        <p className="text-[11px] font-semibold rp-text-brand flex items-center gap-1.5">
+                          <TravelIcon name="refresh" className="w-3.5 h-3.5 animate-spin" strokeWidth={2.2} />
+                          <span>{localUploadProgress || 'Dateien werden eingelesen...'}</span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* VARIANTE B: MANUELLER GOOGLE-DRIVE-ORDNER-LINK (FÜR NICHT-OWNER) */}
+              {!isOwnerRole && onSyncManualDriveLink && (
+                <div className="p-3.5 sm:p-4 rounded-[18px] rp-card-inset space-y-3">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold uppercase tracking-wider rp-text-1 flex items-center gap-1.5">
+                      <TravelIcon name="cloud" className="w-3.5 h-3.5 rp-text-brand" strokeWidth={2.2} />
+                      <span>Eigener Google-Drive-Ordner</span>
+                    </h3>
+                    <p className="text-[11px] rp-text-3 mt-0.5 leading-relaxed">
+                      Füge den Link oder die ID deines eigenen freigegebenen Google-Drive-Ordners ein (Leserechte per Link erforderlich).
+                    </p>
+                  </div>
+
+                  {!selectedTrip ? (
+                    <p className="text-[11px] rp-text-highlight">
+                      Bitte zuerst eine Reise auswählen oder anlegen.
+                    </p>
+                  ) : !canEditSelectedTrip ? (
+                    <p className="text-[11px] rp-text-3">
+                      Nur-Lesen-Reise – Ordner-Verknüpfung ist nur mit Bearbeitungsrechten möglich.
+                    </p>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        value={manualDriveFolderInput}
+                        onChange={(e) =>
+                          onChangeManualDriveFolderInput &&
+                          onChangeManualDriveFolderInput(e.target.value)
+                        }
+                        placeholder="https://drive.google.com/drive/folders/... oder Ordner-ID"
+                        className="rp-input rp-input-sm font-mono"
+                      />
+
+                      <label className="flex items-center gap-2 text-[11px] rp-text-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={driveAutoSyncEnabled}
+                          onChange={(e) =>
+                            onChangeDriveAutoSync && onChangeDriveAutoSync(e.target.checked)
+                          }
+                          className="rounded"
+                        />
+                        <span>Automatischen Sync für diesen Ordner aktiv lassen</span>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => onSyncManualDriveLink()}
+                        disabled={
+                          driveSyncing ||
+                          localUploading ||
+                          !String(manualDriveFolderInput || '').trim()
+                        }
+                        className="rp-btn rp-btn-primary rp-btn-md w-full"
+                      >
+                        <span
+                          key={driveSyncing ? 'manual-drive-syncing' : 'manual-drive-idle'}
+                          className={`rp-icon-swap ${driveSyncing ? 'animate-spin' : ''}`}
+                        >
+                          <TravelIcon name="refresh" className="w-4 h-4" strokeWidth={2.2} />
+                        </span>
+                        <span>
+                          {driveSyncing ? 'Synchronisiere...' : 'Drive-Ordner übernehmen'}
+                        </span>
+                      </button>
+
+                      {driveSource && (
+                        <div className="p-2.5 rounded-[10px] rp-card text-[11px] rp-text-3 space-y-0.5">
+                          <p className="break-words">
+                            Quelle:{' '}
+                            <strong className="rp-text-1">{driveSource.drive_folder_name}</strong>
+                          </p>
+                          <p>
+                            Status:{' '}
+                            <strong
+                              className={
+                                driveSource.last_sync_status === 'error'
+                                  ? 'rp-text-danger'
+                                  : driveSource.last_sync_status === 'ok'
+                                  ? 'rp-text-brand'
+                                  : 'rp-text-marker'
+                              }
+                            >
+                              {driveSource.last_sync_status}
+                            </strong>
+                            {driveSource.last_synced_at
+                              ? ` • ${formatDateTime(driveSource.last_synced_at)}`
+                              : ''}
+                          </p>
+                        </div>
+                      )}
+
+                      {driveSource?.last_sync_error && (
+                        <div className="p-2.5 rounded-[10px] rp-badge-danger border text-[11px] break-words">
+                          Letzter Sync-Fehler: {driveSource.last_sync_error}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
               {/* JSON-IMPORT (KONZENTRIK: AUSSEN 18px / PADDING 14px / INNEN 10px) */}
               <div className="p-3.5 sm:p-4 rounded-[18px] rp-card-inset space-y-2.5">
                 <h3 className="text-xs font-bold uppercase tracking-wider rp-text-marker flex items-center gap-1.5">
