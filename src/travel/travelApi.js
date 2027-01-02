@@ -1,5 +1,5 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b/8.1e/8.1h: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b/8.1e/8.1h/8.1j: Modulares Reiseplaner-Tool
 // Datei: src/travel/travelApi.js
 // Zweck: Zentraler Supabase-Daten-Layer gegen das FORCE-RLS-Schema
 //        (travel_user_roles, travel_trips, travel_items, travel_trip_shares),
@@ -490,10 +490,41 @@ export async function deleteTripShare(shareId) {
 // 5. KOSTEN-AGGREGATION & UNIVERSALER JSON-IMPORT
 // =============================================================================
 
-export function calculateTripTotals(items = []) {
+// Stufe 8.1j: Prüft, ob an einer Station mindestens ein Buchungsdokument verknüpft ist
+export function hasLinkedBookingDocument(item, tripDocuments = []) {
+  if (!item) return false;
+  const fromDetails = Array.isArray(item?.details_json?.documents)
+    ? item.details_json.documents.filter((d) => Boolean(d?.url || d?.storage_path))
+    : [];
+  if (fromDetails.length > 0) return true;
+
+  if (Array.isArray(tripDocuments) && item?.id) {
+    const hasFromTrip = tripDocuments.some(
+      (d) =>
+        Boolean(d?.url || d?.storage_path) &&
+        Array.isArray(d?.linked_item_ids) &&
+        d.linked_item_ids.includes(item.id)
+    );
+    if (hasFromTrip) return true;
+  }
+  return false;
+}
+
+// Stufe 8.1j: Regel für Gesamtsumme & Warnstatus:
+// Positionen ohne Buchungsdokument werden nirgendwo hinzugerechnet,
+// es sei denn, die Station ist ausdrücklich auf „Gebucht“ oder „Bestätigt“ gesetzt.
+export function isItemCountedInTotals(item, tripDocuments = []) {
+  if (!item) return false;
+  const status = String(item.booking_status || 'planned').trim().toLowerCase();
+  if (status === 'cancelled') return false;
+  if (status === 'booked' || status === 'confirmed') return true;
+  return hasLinkedBookingDocument(item, tripDocuments);
+}
+
+export function calculateTripTotals(items = [], tripDocuments = []) {
   const totals = {};
-  for (const item of items) {
-    if (!item || item.booking_status === 'cancelled') continue;
+  for (const item of items || []) {
+    if (!isItemCountedInTotals(item, tripDocuments)) continue;
     const amount = Number(item.cost_amount);
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const curr = (item.cost_currency || 'EUR').toUpperCase();
