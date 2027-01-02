@@ -522,6 +522,38 @@ export function isItemCountedInTotals(item, tripDocuments = []) {
   return hasLinkedBookingDocument(item, tripDocuments);
 }
 
+// Stufe 8.1j: Prüft, ob eine Station als „Bezahlt“ gekennzeichnet ist (Excel-Spalte oder manuell)
+export function isItemPaid(item) {
+  if (!item) return false;
+  const rawStatus = String(
+    item?.details_json?.payment_status ?? item?.payment_status ?? ''
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    rawStatus === 'paid' ||
+    rawStatus === 'bezahlt' ||
+    rawStatus === 'ja' ||
+    item?.details_json?.is_paid === true
+  ) {
+    return true;
+  }
+  if (
+    rawStatus === 'open' ||
+    rawStatus === 'offen' ||
+    rawStatus === 'unpaid' ||
+    rawStatus === 'nein' ||
+    item?.details_json?.is_paid === false
+  ) {
+    return false;
+  }
+
+  const notesLower = String(item.notes || '').toLowerCase();
+  if (/zahlungsstatus:\s*bezahlt|\[bezahlt\]/i.test(notesLower)) return true;
+  return false;
+}
+
 export function calculateTripTotals(items = [], tripDocuments = []) {
   const totals = {};
   for (const item of items || []) {
@@ -532,6 +564,29 @@ export function calculateTripTotals(items = [], tripDocuments = []) {
     totals[curr] = (totals[curr] || 0) + amount;
   }
   return totals;
+}
+
+// Stufe 8.1j: Währungsreine Aufschlüsselung Gesamt / Bereits bezahlt / Noch offen
+// (zählt nur Positionen, die gemäß isItemCountedInTotals in die Gesamtsumme einfließen)
+export function calculateTripPaymentSummary(items = [], tripDocuments = []) {
+  const total = {};
+  const paid = {};
+  const open = {};
+
+  for (const item of items || []) {
+    if (!isItemCountedInTotals(item, tripDocuments)) continue;
+    const amount = Number(item.cost_amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const curr = (item.cost_currency || 'EUR').toUpperCase();
+    total[curr] = (total[curr] || 0) + amount;
+    if (isItemPaid(item)) {
+      paid[curr] = (paid[curr] || 0) + amount;
+    } else {
+      open[curr] = (open[curr] || 0) + amount;
+    }
+  }
+
+  return { total, paid, open };
 }
 
 function normalizeCategory(raw) {
