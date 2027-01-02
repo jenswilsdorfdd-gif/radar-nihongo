@@ -44,6 +44,7 @@ import {
   upsertTravelRole,
   deleteTravelRole,
   calculateTripTotals,
+  isItemCountedInTotals,
   importTravelJsonToTrip,
   saveTripOfflineCache,
   loadTripOfflineCache,
@@ -338,9 +339,10 @@ function TravelWorkspace({
   const [shares, setShares] = useState([]);
   const [sharesLoading, setSharesLoading] = useState(false);
 
-  // --- MELDUNGEN ---
+  // --- MELDUNGEN & WARNUNG FEHLENDER BUCHUNGEN ---
   const [bannerError, setBannerError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
+  const [missingBookingsWarning, setMissingBookingsWarning] = useState(null);
   const [copiedUid, setCopiedUid] = useState(false);
 
   // --- MODALS & FORMULARE ---
@@ -420,14 +422,17 @@ function TravelWorkspace({
         if (prev && data.some((t) => t.id === prev)) return prev;
         return data[0]?.id || null;
       });
+      return data;
     } catch (err) {
       const cached = loadTripOfflineCache(`user_${userId}_trips`);
       if (cached?.trips?.length) {
         setTrips(cached.trips);
         setOfflineCachedAt(cached.cached_at || null);
         setSelectedTripId((prev) => prev || cached.trips[0]?.id || null);
+        return cached.trips;
       } else {
         showError(err.message);
+        return [];
       }
     } finally {
       setTripsLoading(false);
@@ -462,7 +467,7 @@ function TravelWorkspace({
       if (!tripId) {
         setItems([]);
         setShares([]);
-        return;
+        return [];
       }
 
       setItemsLoading(true);
@@ -477,13 +482,16 @@ function TravelWorkspace({
         const nowIso = new Date().toISOString();
         setOfflineCachedAt(nowIso);
         saveTripOfflineCache(`trip_${tripId}`, { items: loadedItems });
+        return loadedItems;
       } catch (err) {
         const cached = loadTripOfflineCache(`trip_${tripId}`);
         if (cached?.items) {
           setItems(cached.items);
           setOfflineCachedAt(cached.cached_at || null);
+          return cached.items;
         } else {
           showError(err.message);
+          return [];
         }
       } finally {
         setItemsLoading(false);
@@ -493,9 +501,38 @@ function TravelWorkspace({
     [showError]
   );
 
+  // Stufe 8.1j: Prüft nach jedem Aktualisieren, ob noch Buchungen komplett fehlen
+  // (kein Buchungsdokument verknüpft UND nicht auf „Gebucht“ / „Bestätigt“ gesetzt)
+  const checkAndWarnMissingBookings = useCallback((freshTrips, freshItems, tripId) => {
+    const targetTrip = (freshTrips || []).find((t) => t.id === tripId);
+    const docs = Array.isArray(targetTrip?.metadata_json?.drive_documents)
+      ? targetTrip.metadata_json.drive_documents
+      : [];
+    const missingItems = (freshItems || []).filter((it) => {
+      if (!it) return false;
+      const status = String(it.booking_status || 'planned').trim().toLowerCase();
+      if (status === 'cancelled') return false;
+      return !isItemCountedInTotals(it, docs);
+    });
+
+    if (missingItems.length > 0) {
+      setMissingBookingsWarning({
+        count: missingItems.length,
+        items: missingItems.map((it) => ({
+          id: it.id,
+          title: it.title || 'Unbenannte Station',
+          category: it.category || 'other',
+        })),
+      });
+    } else {
+      setMissingBookingsWarning(null);
+    }
+  }, []);
+
   useEffect(() => {
     setSelectedItemId(null);
     setActiveCategory('all');
+    setMissingBookingsWarning(null);
     loadTripDetails(selectedTripId);
   }, [selectedTripId, loadTripDetails]);
 
@@ -784,11 +821,12 @@ function TravelWorkspace({
           folderObj?.name || driveSource?.drive_folder_name || selectedDriveFolderId,
         autoSyncEnabled: driveAutoSyncEnabled,
       });
-      await Promise.all([
+      const [freshTrips, , freshItems] = await Promise.all([
         loadTrips(),
         loadDriveSourceForTrip(selectedTrip.id),
         loadTripDetails(selectedTrip.id),
       ]);
+      checkAndWarnMissingBookings(freshTrips, freshItems, selectedTrip.id);
       showSuccess(formatSyncSuccessMessage('Drive-Sync erfolgreich', stats));
     } catch (err) {
       showError(err?.message || 'Google-Drive-Sync fehlgeschlagen.');
@@ -820,11 +858,12 @@ function TravelWorkspace({
         folderName: driveSource?.drive_folder_name || `Drive-Ordner (${folderId.slice(0, 8)}…)`,
         autoSyncEnabled: driveAutoSyncEnabled,
       });
-      await Promise.all([
+      const [freshTrips, , freshItems] = await Promise.all([
         loadTrips(),
         loadDriveSourceForTrip(selectedTrip.id),
         loadTripDetails(selectedTrip.id),
       ]);
+      checkAndWarnMissingBookings(freshTrips, freshItems, selectedTrip.id);
       showSuccess(formatSyncSuccessMessage('Drive-Ordner übernommen', stats));
     } catch (err) {
       showError(err?.message || 'Google-Drive-Ordner konnte nicht synchronisiert werden.');
@@ -920,7 +959,11 @@ function TravelWorkspace({
         if (res.trip_meta_update?.updated) metaUpdated = true;
       }
 
-      await Promise.all([loadTrips(), loadTripDetails(targetTripId)]);
+      const [freshTrips, freshItems] = await Promise.all([
+        loadTrips(),
+        loadTripDetails(targetTripId),
+      ]);
+      checkAndWarnMissingBookings(freshTrips, freshItems, targetTripId);
 
       const parts = [`${totalFiles} Datei(en) eingelesen`];
       if (totalUpserted > 0) parts.push(`${totalUpserted} Station(en) angelegt`);
@@ -959,14 +1002,19 @@ function TravelWorkspace({
           autoSyncEnabled: driveSource.auto_sync_enabled !== false,
         });
 
-        await Promise.all([
+        const [freshTrips, , freshItems] = await Promise.all([
           loadTrips(),
           loadDriveSourceForTrip(selectedTrip.id),
           loadTripDetails(selectedTrip.id),
         ]);
+        checkAndWarnMissingBookings(freshTrips, freshItems, selectedTrip.id);
         showSuccess(formatSyncSuccessMessage('Reise aktualisiert', stats));
       } else {
-        await Promise.all([loadTrips(), loadTripDetails(selectedTrip.id)]);
+        const [freshTrips, freshItems] = await Promise.all([
+          loadTrips(),
+          loadTripDetails(selectedTrip.id),
+        ]);
+        checkAndWarnMissingBookings(freshTrips, freshItems, selectedTrip.id);
         showSuccess('Reisedaten wurden frisch geladen.');
       }
     } catch (err) {
@@ -1778,9 +1826,39 @@ function TravelWorkspace({
         </div>
       </header>
 
-      {/* STATUS-BANNER */}
-      {(bannerError || bannerSuccess) && (
-        <div className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-3">
+      {/* LADEHINWEIS & STATUS-BANNER (DESKTOP + SMARTPHONE IMMER KLAR SICHTBAR) */}
+      {(quickRefreshing || driveSyncing || localUploading || bannerError || bannerSuccess || missingBookingsWarning) && (
+        <div className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-3 space-y-2">
+          {(quickRefreshing || driveSyncing || localUploading) && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3 sm:p-3.5 rounded-[14px] rp-card rp-border-brand border text-[11px] sm:text-xs flex items-center gap-2.5 min-w-0"
+            >
+              <TravelIcon
+                name="refresh"
+                className="w-4 h-4 shrink-0 rp-text-brand animate-spin"
+                strokeWidth={2.3}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="font-extrabold rp-text-1 truncate">
+                  {localUploading
+                    ? syncProgressLabel
+                      ? `Lokale Dateien werden eingelesen (${syncProgressLabel})`
+                      : 'Lokale Dateien werden eingelesen...'
+                    : driveSyncing || (canEditSelectedTrip && driveSource?.drive_folder_id)
+                    ? syncProgressLabel
+                      ? `Reisedaten & Belege werden aktualisiert (${syncProgressLabel})`
+                      : 'Reisedaten & Google-Drive-Belege werden aktualisiert...'
+                    : 'Reisedaten werden aktualisiert...'}
+                </p>
+                <p className="text-[10px] sm:text-[11px] rp-text-3 mt-0.5">
+                  Bitte kurz warten – Belege, Preise und offene Buchungen werden geprüft.
+                </p>
+              </div>
+            </div>
+          )}
+
           {bannerError && (
             <div className="p-2.5 sm:p-3 rounded-[14px] rp-badge-danger border text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
               <span className="flex items-center gap-2 min-w-0">
@@ -1797,6 +1875,7 @@ function TravelWorkspace({
               </button>
             </div>
           )}
+
           {bannerSuccess && (
             <div className="p-2.5 sm:p-3 rounded-[14px] rp-badge-brand border text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
               <span className="flex items-center gap-2 min-w-0">
@@ -1811,6 +1890,59 @@ function TravelWorkspace({
               >
                 <TravelIcon name="close" className="w-3.5 h-3.5" strokeWidth={2.3} />
               </button>
+            </div>
+          )}
+
+          {missingBookingsWarning && missingBookingsWarning.count > 0 && (
+            <div
+              role="alert"
+              className="p-3 sm:p-3.5 rounded-[14px] rp-badge-danger border text-[11px] sm:text-xs space-y-2 min-w-0"
+            >
+              <div className="flex items-start justify-between gap-2 min-w-0">
+                <div className="flex items-start gap-2 min-w-0">
+                  <TravelIcon name="alert" className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2.2} />
+                  <div className="min-w-0">
+                    <p className="font-extrabold leading-snug">
+                      Achtung: {missingBookingsWarning.count === 1
+                        ? 'Noch 1 Buchung komplett offen (ohne Buchungsdokument)'
+                        : `Noch ${missingBookingsWarning.count} Buchungen komplett offen (ohne Buchungsdokument)`}
+                    </p>
+                    <p className="text-[10px] sm:text-[11px] opacity-90 mt-0.5 leading-snug">
+                      Diese Positionen stehen nicht auf „Gebucht“ und werden nicht in die Gesamtsumme eingerechnet. Tippe eine Station an, um den Beleg hochzuladen oder den Status umzustellen:
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMissingBookingsWarning(null)}
+                  aria-label="Warnung schließen"
+                  className="rp-btn rp-btn-ghost w-7 h-7 p-0 shrink-0"
+                >
+                  <TravelIcon name="close" className="w-3.5 h-3.5" strokeWidth={2.3} />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {missingBookingsWarning.items.slice(0, 8).map((mi) => (
+                  <button
+                    key={mi.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveView('stops');
+                      setActiveCategory('all');
+                      setSelectedItemId(mi.id);
+                    }}
+                    className="px-2 py-1 rounded-[8px] rp-card border rp-border-danger text-[10px] sm:text-[11px] font-bold rp-text-1 hover:rp-surface-2 transition-colors truncate max-w-[220px]"
+                  >
+                    {mi.title}
+                  </button>
+                ))}
+                {missingBookingsWarning.items.length > 8 && (
+                  <span className="px-2 py-1 text-[10px] sm:text-[11px] font-bold opacity-85">
+                    +{missingBookingsWarning.items.length - 8} weitere
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -3070,6 +3202,22 @@ function SharedTripGuestView({ shareToken, theme, onToggleTheme }) {
           </div>
         ) : (
           <>
+            {loading && trip && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-2.5 p-2.5 sm:p-3 rounded-[14px] rp-card rp-border-brand border text-[11px] sm:text-xs flex items-center gap-2"
+              >
+                <TravelIcon
+                  name="refresh"
+                  className="w-4 h-4 shrink-0 rp-text-brand animate-spin"
+                  strokeWidth={2.3}
+                />
+                <span className="font-bold rp-text-1">
+                  Reisedaten werden aktualisiert...
+                </span>
+              </div>
+            )}
             {docErrorMsg && (
               <div className="mb-2.5 p-2.5 rounded-[14px] rp-badge-danger border text-[11px] flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 min-w-0">
