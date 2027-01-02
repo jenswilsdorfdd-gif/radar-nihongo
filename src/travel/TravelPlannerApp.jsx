@@ -1826,39 +1826,44 @@ function TravelWorkspace({
         </div>
       </header>
 
-      {/* LADEHINWEIS & STATUS-BANNER (DESKTOP + SMARTPHONE IMMER KLAR SICHTBAR) */}
-      {(quickRefreshing || driveSyncing || localUploading || bannerError || bannerSuccess || missingBookingsWarning) && (
-        <div className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-3 space-y-2">
-          {(quickRefreshing || driveSyncing || localUploading) && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="p-3 sm:p-3.5 rounded-[14px] rp-card rp-border-brand border text-[11px] sm:text-xs flex items-center gap-2.5 min-w-0"
-            >
+      {/* UNÜBERSEHBARES FIXED LADE-OVERLAY BEIM AKTUALISIEREN / SYNC / UPLOAD (ÜBER SCROLL, MENÜ & MODALS) */}
+      {(quickRefreshing || driveSyncing || localUploading) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[1200] rp-backdrop backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-[22px] rp-card rp-border-brand border p-5 shadow-2xl flex flex-col items-center text-center gap-3">
+            <div className="w-12 h-12 rounded-[14px] rp-brand-orb flex items-center justify-center">
               <TravelIcon
                 name="refresh"
-                className="w-4 h-4 shrink-0 rp-text-brand animate-spin"
+                className="w-6 h-6 animate-spin"
                 strokeWidth={2.3}
               />
-              <div className="min-w-0 flex-1">
-                <p className="font-extrabold rp-text-1 truncate">
-                  {localUploading
-                    ? syncProgressLabel
-                      ? `Lokale Dateien werden eingelesen (${syncProgressLabel})`
-                      : 'Lokale Dateien werden eingelesen...'
-                    : driveSyncing || (canEditSelectedTrip && driveSource?.drive_folder_id)
-                    ? syncProgressLabel
-                      ? `Reisedaten & Belege werden aktualisiert (${syncProgressLabel})`
-                      : 'Reisedaten & Google-Drive-Belege werden aktualisiert...'
-                    : 'Reisedaten werden aktualisiert...'}
-                </p>
-                <p className="text-[10px] sm:text-[11px] rp-text-3 mt-0.5">
-                  Bitte kurz warten – Belege, Preise und offene Buchungen werden geprüft.
-                </p>
-              </div>
             </div>
-          )}
+            <div className="space-y-1 min-w-0 w-full">
+              <p className="text-sm sm:text-base font-extrabold rp-text-1 leading-snug">
+                {localUploading
+                  ? syncProgressLabel
+                    ? `Dateien werden eingelesen (${syncProgressLabel})`
+                    : 'Lokale Dateien werden eingelesen...'
+                  : driveSyncing || (canEditSelectedTrip && driveSource?.drive_folder_id)
+                  ? syncProgressLabel
+                    ? `Reisedaten werden aktualisiert (${syncProgressLabel})`
+                    : 'Reisedaten & Belege werden aktualisiert...'
+                  : 'Reisedaten werden aktualisiert...'}
+              </p>
+              <p className="text-xs rp-text-3 leading-relaxed">
+                Bitte kurz warten – Buchungs-PDFs, Preise und offene Positionen werden abgeglichen.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
+      {/* STATUS-BANNER & WARNUNG FEHLENDER BUCHUNGEN */}
+      {(bannerError || bannerSuccess || missingBookingsWarning) && (
+        <div className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-3 space-y-2">
           {bannerError && (
             <div className="p-2.5 sm:p-3 rounded-[14px] rp-badge-danger border text-[11px] sm:text-xs flex items-center justify-between gap-2 min-w-0">
               <span className="flex items-center gap-2 min-w-0">
@@ -3206,16 +3211,20 @@ function SharedTripGuestView({ shareToken, theme, onToggleTheme }) {
               <div
                 role="status"
                 aria-live="polite"
-                className="mb-2.5 p-2.5 sm:p-3 rounded-[14px] rp-card rp-border-brand border text-[11px] sm:text-xs flex items-center gap-2"
+                className="fixed inset-0 z-[1200] rp-backdrop backdrop-blur-xs flex items-center justify-center p-4"
               >
-                <TravelIcon
-                  name="refresh"
-                  className="w-4 h-4 shrink-0 rp-text-brand animate-spin"
-                  strokeWidth={2.3}
-                />
-                <span className="font-bold rp-text-1">
-                  Reisedaten werden aktualisiert...
-                </span>
+                <div className="w-full max-w-xs rounded-[20px] rp-card rp-border-brand border p-4 shadow-2xl flex flex-col items-center text-center gap-2.5">
+                  <div className="w-11 h-11 rounded-[12px] rp-brand-orb flex items-center justify-center">
+                    <TravelIcon
+                      name="refresh"
+                      className="w-5 h-5 animate-spin"
+                      strokeWidth={2.3}
+                    />
+                  </div>
+                  <p className="text-sm font-extrabold rp-text-1">
+                    Reisedaten werden aktualisiert...
+                  </p>
+                </div>
               </div>
             )}
             {docErrorMsg && (
