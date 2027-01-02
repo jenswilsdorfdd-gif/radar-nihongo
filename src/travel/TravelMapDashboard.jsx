@@ -91,6 +91,66 @@ function escapeRegExp(str) {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const NON_FLIGHT_PREFIXES = new Set([
+  'DE', 'JP', 'EN', 'EU', 'NR', 'NO', 'ID', 'QR', 'KG', 'KM', 'ST', 'AM', 'PM',
+  'MO', 'DI', 'MI', 'DO', 'SA', 'SO', 'OK', 'VS', 'AB', 'AN', 'IN', 'IM', 'UM',
+  'ZU', 'BI', 'CA', 'EX', 'JR', 'IC', 'EC', 'RE', 'RB', 'TG', 'HR', 'PL', 'CH',
+  'AT', 'US', 'UK', 'GB', 'NL', 'BE', 'IT', 'ES', 'PT', 'SE', 'FI', 'DK', 'CZ',
+]);
+
+// Extrahiert die Flugnummer (z. B. NH218, LH 716, JL503) für Flüge aus details_json, Titel oder Notizen
+function extractFlightNumber(item) {
+  if (!item || item.category !== 'flight') return null;
+
+  const explicit = String(
+    item?.details_json?.flight_number || item?.flight_number || ''
+  ).trim();
+  if (explicit) return explicit.replace(/\s+/g, '').toUpperCase();
+
+  // Bekannte Airline-Codes (inkl. 2-Buchstaben- & Alphanumerik-Codes wie 7G, U2, 5J, 6E)
+  const knownAirlineRe =
+    /\b(NH|JL|LH|LX|OS|AF|KL|BA|AY|SK|LO|EW|FR|U2|TK|EK|QR|EY|SQ|CX|KE|OZ|CI|BR|CA|MU|CZ|TG|VN|MH|GA|QF|NZ|UA|AA|DL|AC|MM|GK|BC|HD|7G|NU|FW|JH|IB|VY|AZ|TP|SN|A3|DY|WF|FI|SV|WY|GF|KU|RJ|MS|ET|SA|LA|AV|CM|WS|AS|B6|WN|NK|F9|VA|JQ|TR|AK|FD|VJ|5J|PR|AI|6E|DE)\s?(\d{2,4})\b/;
+  // Allgemeiner Fallback für großgeschriebene IATA-Codes (z. B. XX123)
+  const genericIataRe = /\b([A-Z]{2})\s?(\d{2,4})\b/g;
+
+  const sources = [String(item.title || ''), String(item.notes || '')];
+  for (const text of sources) {
+    if (!text) continue;
+    const knownMatch = text.match(knownAirlineRe);
+    if (knownMatch) {
+      const code = knownMatch[1].toUpperCase();
+      const num = knownMatch[2];
+      // DE + 4 Ziffern nur wenn kein IBAN-Fragment (IBAN hat direkt danach weitere Ziffern)
+      if (code === 'DE' && new RegExp(`DE\s?${num}\d`).test(text)) {
+        // überspringen
+      } else {
+        return `${code}${num}`;
+      }
+    }
+    let m;
+    genericIataRe.lastIndex = 0;
+    while ((m = genericIataRe.exec(text)) !== null) {
+      const code = m[1];
+      const num = m[2];
+      if (NON_FLIGHT_PREFIXES.has(code)) continue;
+      if (Number(num) >= 2020 && Number(num) <= 2035 && num.length === 4) continue;
+      return `${code}${num}`;
+    }
+  }
+  return null;
+}
+
+// Stufe 8.1j: Position ohne Buchungsdokument und nicht auf „Gebucht“/„Bestätigt“ -> Warnfarbe & nicht in Summe
+function isUnbookedWithoutDoc(item, tripDocuments = []) {
+  if (!item) return false;
+  const status = String(item.booking_status || 'planned').trim().toLowerCase();
+  if (status === 'booked' || status === 'confirmed' || status === 'cancelled') {
+    return false;
+  }
+  const linkedDocs = getAllLinkedDocsForItem(item, tripDocuments);
+  return linkedDocs.length === 0;
+}
+
 // =============================================================================
 // SMARTPHONE-TAUGLICHE DOKUMENT-HELPER (NEUTRAL & MULTI-USER-FÄHIG)
 // =============================================================================
@@ -654,6 +714,14 @@ export default function TravelMapDashboard({
     selectedItem && ['flight', 'train'].includes(selectedItem.category);
 
   const isSelectedRefCopied = Boolean(selectedItem && copiedRefId === selectedItem.id);
+  const selectedFlightNumber = useMemo(
+    () => (selectedItem ? extractFlightNumber(selectedItem) : null),
+    [selectedItem]
+  );
+  const selectedIsUnbookedWarn = useMemo(
+    () => (selectedItem ? isUnbookedWithoutDoc(selectedItem, allDocuments) : false),
+    [selectedItem, allDocuments]
+  );
 
   // ===========================================================================
   // ANSICHT B: TAB „TICKETS“ – AUSSCHLIESSLICH DOKUMENTE, TICKETS & AUSWEISE
@@ -834,7 +902,11 @@ export default function TravelMapDashboard({
         <div
           ref={detailCardRef}
           className={`scroll-mt-16 sm:scroll-mt-20 w-full max-w-full min-w-0 rounded-[22px] sm:rounded-[24px] rp-card border overflow-hidden ${
-            selectedItem.is_locked ? 'rp-border-highlight' : 'rp-border-brand'
+            selectedIsUnbookedWarn
+              ? 'rp-border-danger'
+              : selectedItem.is_locked
+              ? 'rp-border-highlight'
+              : 'rp-border-brand'
           }`}
         >
           <div
@@ -859,13 +931,31 @@ export default function TravelMapDashboard({
                       }
                     ).label}
                   </span>
-                  <span className="rp-badge rp-badge-neutral">
+                  {selectedFlightNumber && (
+                    <span className="rp-badge rp-badge-brand font-mono">
+                      {selectedFlightNumber}
+                    </span>
+                  )}
+                  <span
+                    className={`rp-badge ${
+                      selectedIsUnbookedWarn ? 'rp-badge-danger' : 'rp-badge-neutral'
+                    }`}
+                  >
                     {(
                       BOOKING_STATUS_OPTIONS.find(
                         (s) => s.value === selectedItem.booking_status
                       ) || { label: selectedItem.booking_status }
                     ).label}
                   </span>
+                  {selectedIsUnbookedWarn && (
+                    <span
+                      title="Kein Buchungsdokument hinterlegt und noch nicht auf „Gebucht“ gesetzt – wird nicht in die Gesamtsumme eingerechnet."
+                      className="rp-badge rp-badge-danger"
+                    >
+                      <TravelIcon name="alert" className="w-3 h-3" strokeWidth={2.2} />
+                      <span>Kein Beleg • nicht in Summe</span>
+                    </span>
+                  )}
                   {selectedItem.is_locked && (
                     <span
                       title="Diese Buchung ist geprüft und vor Überschreiben oder versehentlichem Löschen geschützt."
@@ -940,11 +1030,20 @@ export default function TravelMapDashboard({
                   <p className="text-[10px] uppercase tracking-wider rp-text-3 font-bold">
                     Preis / Kosten
                   </p>
-                  <p className="text-sm sm:text-base font-extrabold rp-text-brand mt-0.5">
+                  <p
+                    className={`text-sm sm:text-base font-extrabold mt-0.5 ${
+                      selectedIsUnbookedWarn ? 'rp-text-3 line-through' : 'rp-text-brand'
+                    }`}
+                  >
                     {selectedItem.cost_amount !== null && selectedItem.cost_amount !== undefined
                       ? formatMoney(selectedItem.cost_amount, selectedItem.cost_currency)
                       : 'Kein Betrag hinterlegt'}
                   </p>
+                  {selectedIsUnbookedWarn && (
+                    <p className="text-[10px] rp-text-danger mt-0.5">
+                      Nicht in Gesamtsumme (ohne Beleg &amp; nicht auf „Gebucht“)
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -1345,6 +1444,11 @@ export default function TravelMapDashboard({
                               {shortDate}
                             </span>
                           )}
+                          {extractFlightNumber(item) && (
+                            <span className="rp-badge rp-badge-brand font-mono">
+                              {extractFlightNumber(item)}
+                            </span>
+                          )}
                           {item.is_locked && (
                             <TravelIcon
                               name="lock"
@@ -1415,9 +1519,11 @@ export default function TravelMapDashboard({
             {filteredItems.map((item, idx) => {
               const isSelected = item.id === selectedItemId;
               const shortDate = formatShortDate(item.starts_at);
+              const flightNumber = extractFlightNumber(item);
               const frontDocsCount = selectPrimaryFrontDocs(
                 getAllLinkedDocsForItem(item, allDocuments)
               ).length;
+              const isUnbookedWarn = isUnbookedWithoutDoc(item, allDocuments);
 
               return (
                 <button
@@ -1426,18 +1532,26 @@ export default function TravelMapDashboard({
                   onClick={() => onSelectItem && onSelectItem(isSelected ? null : item)}
                   className={`w-full max-w-full min-w-0 overflow-hidden text-left p-2.5 sm:p-3.5 rounded-[16px] border transition-colors flex items-center justify-between gap-2 sm:gap-3 ${
                     isSelected
-                      ? item.is_locked
+                      ? isUnbookedWarn
+                        ? 'rp-surface-2 rp-border-danger'
+                        : item.is_locked
                         ? 'rp-surface-2 rp-border-highlight'
                         : 'rp-surface-2 rp-border-brand'
                       : item.booking_status === 'cancelled'
                       ? 'rp-card rp-border-danger opacity-60'
+                      : isUnbookedWarn
+                      ? 'rp-card-interactive rp-border-danger'
                       : item.is_locked
                       ? 'rp-card-interactive rp-border-highlight'
                       : 'rp-card-interactive'
                   }`}
                 >
                   <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] rp-card-inset flex items-center justify-center shrink-0 rp-text-2">
+                    <div
+                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] rp-card-inset flex items-center justify-center shrink-0 ${
+                        isUnbookedWarn ? 'rp-text-danger' : 'rp-text-2'
+                      }`}
+                    >
                       <CategoryIcon
                         category={item.category}
                         className="w-4 h-4"
@@ -1452,6 +1566,14 @@ export default function TravelMapDashboard({
                             {shortDate}
                           </span>
                         )}
+                        {flightNumber && (
+                          <span
+                            title="Flugnummer"
+                            className="rp-badge rp-badge-brand font-mono"
+                          >
+                            {flightNumber}
+                          </span>
+                        )}
                         {item.booking_ref && (
                           <span className="rp-badge rp-badge-marker font-mono truncate max-w-[92px] sm:max-w-[116px]">
                             {item.booking_ref}
@@ -1463,6 +1585,15 @@ export default function TravelMapDashboard({
                             className="rp-badge rp-badge-brand"
                           >
                             <TravelIcon name="file" className="w-2.5 h-2.5" strokeWidth={2.2} />
+                          </span>
+                        )}
+                        {isUnbookedWarn && (
+                          <span
+                            title="Kein Buchungsdokument hinterlegt und noch nicht auf „Gebucht“ gesetzt – zählt nicht in die Gesamtsumme."
+                            className="rp-badge rp-badge-danger"
+                          >
+                            <TravelIcon name="alert" className="w-2.5 h-2.5" strokeWidth={2.2} />
+                            <span>Kein Beleg</span>
                           </span>
                         )}
                         {item.is_locked && (
@@ -1488,12 +1619,16 @@ export default function TravelMapDashboard({
 
                   <div className="shrink-0 text-right pl-1">
                     {item.cost_amount !== null && item.cost_amount !== undefined && (
-                      <p className="text-[11px] sm:text-xs font-extrabold rp-text-brand whitespace-nowrap">
+                      <p
+                        className={`text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
+                          isUnbookedWarn ? 'rp-text-3 line-through' : 'rp-text-brand'
+                        }`}
+                      >
                         {formatMoney(item.cost_amount, item.cost_currency)}
                       </p>
                     )}
                     <span className="text-[10px] rp-text-3 inline-flex items-center gap-0.5 whitespace-nowrap">
-                      <span>{isSelected ? 'Aktiv' : 'Details'}</span>
+                      <span>{isUnbookedWarn ? 'Offen' : isSelected ? 'Aktiv' : 'Details'}</span>
                       {!isSelected && (
                         <TravelIcon name="chevronRight" className="w-3 h-3" strokeWidth={2.2} />
                       )}
