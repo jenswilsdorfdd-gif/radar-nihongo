@@ -998,8 +998,8 @@ export default function TravelMapDashboard({
                     <span
                       title={
                         selectedPaymentStatus === 'paid'
-                          ? 'Zahlungsstatus laut Excel/Beleg: Bezahlt'
-                          : 'Zahlungsstatus laut Excel/Beleg: Offen'
+                          ? 'Zahlungsstatus: paid (bezahlt)'
+                          : 'Zahlungsstatus: unpaid (offen)'
                       }
                       className={`rp-badge ${
                         selectedPaymentStatus === 'paid'
@@ -1007,10 +1007,7 @@ export default function TravelMapDashboard({
                           : 'rp-badge-highlight'
                       }`}
                     >
-                      {selectedPaymentStatus === 'paid' && (
-                        <TravelIcon name="check" className="w-3 h-3" strokeWidth={2.4} />
-                      )}
-                      <span>{selectedPaymentStatus === 'paid' ? 'Bezahlt' : 'Offen'}</span>
+                      <span>{selectedPaymentStatus === 'paid' ? 'paid' : 'unpaid'}</span>
                     </span>
                   )}
                   {selectedIsUnbookedWarn && (
@@ -1586,9 +1583,6 @@ export default function TravelMapDashboard({
               const isSelected = item.id === selectedItemId;
               const shortDate = formatShortDate(item.starts_at);
               const flightNumber = extractFlightNumber(item);
-              const frontDocsCount = selectPrimaryFrontDocs(
-                getAllLinkedDocsForItem(item, allDocuments)
-              ).length;
               const isUnbookedWarn = isUnbookedWithoutDoc(item, allDocuments);
               const paymentStatus = resolvePaymentStatus(item);
 
@@ -1626,23 +1620,23 @@ export default function TravelMapDashboard({
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
-                        <span className="text-[10px] font-bold rp-text-3">#{idx + 1}</span>
+                      <div className="flex items-center gap-1 sm:gap-1.5 flex-nowrap overflow-hidden min-w-0">
+                        <span className="text-[10px] font-bold rp-text-3 shrink-0">#{idx + 1}</span>
                         {shortDate && (
-                          <span className="text-[10px] font-semibold rp-text-brand">
+                          <span className="text-[10px] font-semibold rp-text-brand shrink-0">
                             {shortDate}
                           </span>
                         )}
                         {flightNumber && (
                           <span
                             title="Flugnummer"
-                            className="rp-badge rp-badge-brand font-mono"
+                            className="rp-badge rp-badge-brand font-mono shrink-0"
                           >
                             {flightNumber}
                           </span>
                         )}
                         {item.booking_ref && (
-                          <span className="rp-badge rp-badge-marker font-mono truncate max-w-[92px] sm:max-w-[116px]">
+                          <span className="rp-badge rp-badge-marker font-mono truncate min-w-0 max-w-[78px] sm:max-w-[112px]">
                             {item.booking_ref}
                           </span>
                         )}
@@ -1650,33 +1644,22 @@ export default function TravelMapDashboard({
                           <span
                             title={
                               paymentStatus === 'paid'
-                                ? 'Zahlungsstatus: Bezahlt'
-                                : 'Zahlungsstatus: Offen'
+                                ? 'Zahlungsstatus: paid (bezahlt)'
+                                : 'Zahlungsstatus: unpaid (offen)'
                             }
-                            className={`rp-badge ${
+                            className={`rp-badge shrink-0 ${
                               paymentStatus === 'paid'
                                 ? 'rp-badge-brand'
                                 : 'rp-badge-highlight'
                             }`}
                           >
-                            {paymentStatus === 'paid' && (
-                              <TravelIcon name="check" className="w-2.5 h-2.5" strokeWidth={2.5} />
-                            )}
-                            <span>{paymentStatus === 'paid' ? 'Bezahlt' : 'Offen'}</span>
-                          </span>
-                        )}
-                        {frontDocsCount > 0 && (
-                          <span
-                            title="Buchungsbeleg / Ticket direkt anklickbar"
-                            className="rp-badge rp-badge-brand"
-                          >
-                            <TravelIcon name="file" className="w-2.5 h-2.5" strokeWidth={2.2} />
+                            <span>{paymentStatus === 'paid' ? 'paid' : 'unpaid'}</span>
                           </span>
                         )}
                         {isUnbookedWarn && (
                           <span
-                            title="Kein Buchungsdokument hinterlegt und noch nicht auf „Gebucht“ gesetzt – zählt nicht in die Gesamtsumme."
-                            className="rp-badge rp-badge-danger"
+                            title="Kein Buchungsdokument hinterlegt und weder gesichert noch auf „Gebucht“ gesetzt – zählt nicht in die Gesamtsumme."
+                            className="rp-badge rp-badge-danger shrink-0"
                           >
                             <TravelIcon name="alert" className="w-2.5 h-2.5" strokeWidth={2.2} />
                             <span>Kein Beleg</span>
@@ -1685,7 +1668,7 @@ export default function TravelMapDashboard({
                         {item.is_locked && (
                           <span
                             title="Buchung gesichert"
-                            className="rp-badge rp-badge-highlight"
+                            className="rp-badge rp-badge-highlight shrink-0"
                           >
                             <TravelIcon name="lock" className="w-2.5 h-2.5" strokeWidth={2.2} />
                           </span>
