@@ -43,8 +43,9 @@ import {
   listAllTravelRoles,
   upsertTravelRole,
   deleteTravelRole,
-  calculateTripTotals,
+  calculateTripPaymentSummary,
   isItemCountedInTotals,
+  isItemPaid,
   importTravelJsonToTrip,
   saveTripOfflineCache,
   loadTripOfflineCache,
@@ -73,6 +74,7 @@ const EMPTY_ITEM_FORM = {
   cost_amount: '',
   cost_currency: 'EUR',
   booking_status: 'planned',
+  payment_status: 'open',
   notes: '',
   is_locked: false,
 };
@@ -130,6 +132,16 @@ function formatMoney(amount, currency = 'EUR') {
   } catch {
     return `${num.toFixed(2)} ${currency || 'EUR'}`;
   }
+}
+
+function formatCurrencyTotalsMap(totalsMap, fallbackCurrency = 'EUR') {
+  const entries = Object.entries(totalsMap || {}).filter(
+    ([, sum]) => Number.isFinite(Number(sum)) && Number(sum) > 0
+  );
+  if (entries.length === 0) {
+    return formatMoney(0, fallbackCurrency || 'EUR');
+  }
+  return entries.map(([curr, sum]) => formatMoney(sum, curr)).join(' + ');
 }
 
 function suggestTitleFromDriveFolder(folderName) {
@@ -1039,8 +1051,8 @@ function TravelWorkspace({
     );
   }, [selectedTrip, shares, userId]);
 
-  const tripTotals = useMemo(
-    () => calculateTripTotals(items, selectedTripDocuments),
+  const tripPaymentSummary = useMemo(
+    () => calculateTripPaymentSummary(items, selectedTripDocuments),
     [items, selectedTripDocuments]
   );
 
@@ -1228,6 +1240,7 @@ function TravelWorkspace({
       cost_amount: item.cost_amount ?? '',
       cost_currency: item.cost_currency || selectedTrip?.currency || 'EUR',
       booking_status: item.booking_status || 'planned',
+      payment_status: isItemPaid(item) ? 'paid' : 'open',
       notes: item.notes || '',
       is_locked: Boolean(item.is_locked),
     });
@@ -1285,6 +1298,7 @@ function TravelWorkspace({
             cost_amount: refreshed.cost_amount ?? '',
             cost_currency: refreshed.cost_currency || selectedTrip?.currency || 'EUR',
             booking_status: refreshed.booking_status || 'booked',
+            payment_status: isItemPaid(refreshed) ? 'paid' : 'open',
             notes: refreshed.notes || '',
             is_locked: Boolean(refreshed.is_locked),
           });
@@ -1316,9 +1330,28 @@ function TravelWorkspace({
     }
     setItemSaving(true);
     try {
+      const normalizedPaymentStatus = itemForm.payment_status === 'paid' ? 'paid' : 'open';
       let targetId = editingItemId;
       if (editingItemId) {
-        await updateTripItem(editingItemId, itemForm);
+        const existingItem = items.find((it) => it.id === editingItemId);
+        const existingDetails =
+          existingItem?.details_json && typeof existingItem.details_json === 'object'
+            ? { ...existingItem.details_json }
+            : {};
+        const prevPaid = existingItem ? isItemPaid(existingItem) : false;
+        const nextPaid = normalizedPaymentStatus === 'paid';
+        const nextDetails = {
+          ...existingDetails,
+          payment_status: normalizedPaymentStatus,
+          is_paid: nextPaid,
+          ...(prevPaid !== nextPaid || existingDetails.payment_status_manual === true
+            ? { payment_status_manual: true }
+            : {}),
+        };
+        await updateTripItem(editingItemId, {
+          ...itemForm,
+          details_json: nextDetails,
+        });
       } else {
         const hasManualOrder = items.some((it) => Number(it.sort_order || 0) > 0);
         const nextSortOrder = hasManualOrder
@@ -1328,6 +1361,11 @@ function TravelWorkspace({
           ...itemForm,
           trip_id: selectedTrip.id,
           sort_order: nextSortOrder,
+          details_json: {
+            payment_status: normalizedPaymentStatus,
+            is_paid: normalizedPaymentStatus === 'paid',
+            payment_status_manual: normalizedPaymentStatus === 'paid',
+          },
         });
         targetId = created?.id || null;
         setSelectedItemId(targetId);
@@ -1711,26 +1749,15 @@ function TravelWorkspace({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1 min-w-0">
-                <h1 className="text-xs sm:text-base font-extrabold rp-text-1 truncate min-w-0">
+                <h1 className="text-sm sm:text-base font-extrabold rp-text-1 truncate min-w-0">
                   {selectedTrip ? selectedTrip.title : 'SONAR Reiseplaner'}
                 </h1>
                 <TravelIcon
                   name="chevronDown"
-                  className="w-3.5 h-3.5 rp-text-3 group-hover:rp-text-brand transition-colors"
+                  className="w-3.5 h-3.5 rp-text-3 group-hover:rp-text-brand transition-colors shrink-0"
                   strokeWidth={2.3}
                 />
               </div>
-              <p className="text-[10px] sm:text-[11px] rp-text-3 truncate">
-                {selectedTrip
-                  ? `${formatDateRange(selectedTrip.start_date, selectedTrip.end_date)}${
-                      Object.keys(tripTotals).length > 0
-                        ? ` • ${Object.entries(tripTotals)
-                            .map(([curr, sum]) => formatMoney(sum, curr))
-                            .join(' + ')}`
-                        : ''
-                    }`
-                  : 'Reise wählen oder neu anlegen'}
-              </p>
             </div>
           </button>
 
@@ -1825,6 +1852,41 @@ function TravelWorkspace({
           </div>
         </div>
       </header>
+
+      {/* REISEDATEN- & KOSTENZEILE DIREKT UNTER DER MENÜZEILE (ZEITRAUM, GESAMT, BEZAHLT, OFFEN) */}
+      {selectedTrip && (
+        <div className="w-full max-w-full rp-surface-0 border-b rp-border px-2.5 sm:px-6 py-2">
+          <div className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] sm:text-xs min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-semibold rp-text-2 min-w-0">
+              <TravelIcon name="calendar" className="w-3.5 h-3.5 rp-text-brand shrink-0" strokeWidth={2.1} />
+              <span className="truncate">
+                {formatDateRange(selectedTrip.start_date, selectedTrip.end_date)}
+              </span>
+            </span>
+
+            <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="rp-text-3">Gesamt:</span>
+                <strong className="font-extrabold rp-text-1">
+                  {formatCurrencyTotalsMap(tripPaymentSummary.total, selectedTrip.currency)}
+                </strong>
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="rp-text-3">Bezahlt:</span>
+                <strong className="font-extrabold rp-text-brand">
+                  {formatCurrencyTotalsMap(tripPaymentSummary.paid, selectedTrip.currency)}
+                </strong>
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="rp-text-3">Offen:</span>
+                <strong className="font-extrabold rp-text-highlight">
+                  {formatCurrencyTotalsMap(tripPaymentSummary.open, selectedTrip.currency)}
+                </strong>
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* UNÜBERSEHBARES FIXED LADE-OVERLAY BEIM AKTUALISIEREN / SYNC / UPLOAD (ÜBER SCROLL, MENÜ & MODALS) */}
       {(quickRefreshing || driveSyncing || localUploading) && (
@@ -2563,7 +2625,7 @@ function TravelWorkspace({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold rp-text-2 mb-1">Kosten (Betrag)</label>
                   <input
@@ -2587,6 +2649,33 @@ function TravelWorkspace({
                     }
                     className="rp-input"
                   />
+                </div>
+                <div className="col-span-2 sm:col-span-1">
+                  <label className="block text-xs font-semibold rp-text-2 mb-1">Zahlungsstatus</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setItemForm({ ...itemForm, payment_status: 'open' })}
+                      className={`rp-btn rp-btn-sm ${
+                        itemForm.payment_status !== 'paid'
+                          ? 'rp-btn-highlight'
+                          : 'rp-btn-secondary'
+                      }`}
+                    >
+                      Offen
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setItemForm({ ...itemForm, payment_status: 'paid' })}
+                      className={`rp-btn rp-btn-sm ${
+                        itemForm.payment_status === 'paid'
+                          ? 'rp-btn-primary'
+                          : 'rp-btn-secondary'
+                      }`}
+                    >
+                      Bezahlt
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -3095,8 +3184,8 @@ function SharedTripGuestView({ shareToken, theme, onToggleTheme }) {
     [openingDocId, isOffline, shareToken, theme]
   );
 
-  const totals = useMemo(
-    () => calculateTripTotals(items, documents),
+  const paymentSummary = useMemo(
+    () => calculateTripPaymentSummary(items, documents),
     [items, documents]
   );
   const navTabs = [
@@ -3119,23 +3208,13 @@ function SharedTripGuestView({ shareToken, theme, onToggleTheme }) {
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
-                <h1 className="text-xs sm:text-base font-extrabold rp-text-1 truncate min-w-0">
+                <h1 className="text-sm sm:text-base font-extrabold rp-text-1 truncate min-w-0">
                   {trip ? trip.title : 'SONAR Reiseplaner'}
                 </h1>
                 <span className="rp-badge rp-badge-marker shrink-0">
                   {guestLabel}
                 </span>
               </div>
-              {trip && (
-                <p className="text-[10px] sm:text-[11px] rp-text-3 truncate">
-                  {formatDateRange(trip.start_date, trip.end_date)}
-                  {Object.keys(totals).length > 0
-                    ? ` • ${Object.entries(totals)
-                        .map(([curr, sum]) => formatMoney(sum, curr))
-                        .join(' + ')}`
-                    : ''}
-                </p>
-              )}
             </div>
           </div>
 
@@ -3191,6 +3270,40 @@ function SharedTripGuestView({ shareToken, theme, onToggleTheme }) {
           </div>
         </div>
       </header>
+
+      {trip && (
+        <div className="w-full max-w-full rp-surface-0 border-b rp-border px-2.5 sm:px-6 py-2">
+          <div className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] sm:text-xs min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-semibold rp-text-2 min-w-0">
+              <TravelIcon name="calendar" className="w-3.5 h-3.5 rp-text-brand shrink-0" strokeWidth={2.1} />
+              <span className="truncate">
+                {formatDateRange(trip.start_date, trip.end_date)}
+              </span>
+            </span>
+
+            <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="rp-text-3">Gesamt:</span>
+                <strong className="font-extrabold rp-text-1">
+                  {formatCurrencyTotalsMap(paymentSummary.total, trip.currency)}
+                </strong>
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="rp-text-3">Bezahlt:</span>
+                <strong className="font-extrabold rp-text-brand">
+                  {formatCurrencyTotalsMap(paymentSummary.paid, trip.currency)}
+                </strong>
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="rp-text-3">Offen:</span>
+                <strong className="font-extrabold rp-text-highlight">
+                  {formatCurrencyTotalsMap(paymentSummary.open, trip.currency)}
+                </strong>
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       <main className="max-w-5xl w-full max-w-full min-w-0 mx-auto px-2.5 sm:px-6 py-3 sm:py-4 flex-1">
         {loading && !trip ? (
