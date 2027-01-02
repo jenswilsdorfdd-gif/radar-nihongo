@@ -512,11 +512,12 @@ export function hasLinkedBookingDocument(item, tripDocuments = []) {
 
 // Stufe 8.1j: Regel für Gesamtsumme & Warnstatus:
 // Positionen ohne Buchungsdokument werden nirgendwo hinzugerechnet,
-// es sei denn, die Station ist ausdrücklich auf „Gebucht“ oder „Bestätigt“ gesetzt.
+// es sei denn, die Station ist auf „Gesichert“ (is_locked), „Gebucht“ oder „Bestätigt“ gesetzt.
 export function isItemCountedInTotals(item, tripDocuments = []) {
   if (!item) return false;
   const status = String(item.booking_status || 'planned').trim().toLowerCase();
   if (status === 'cancelled') return false;
+  if (Boolean(item.is_locked)) return true;
   if (status === 'booked' || status === 'confirmed') return true;
   return hasLinkedBookingDocument(item, tripDocuments);
 }
