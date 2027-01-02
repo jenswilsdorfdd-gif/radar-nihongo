@@ -140,15 +140,58 @@ function extractFlightNumber(item) {
   return null;
 }
 
-// Stufe 8.1j: Position ohne Buchungsdokument und nicht auf „Gebucht“/„Bestätigt“ -> Warnfarbe & nicht in Summe
+// Stufe 8.1j: Position ohne Buchungsdokument und weder gesichert (is_locked) noch auf „Gebucht“/„Bestätigt“ -> Warnfarbe & nicht in Summe
 function isUnbookedWithoutDoc(item, tripDocuments = []) {
   if (!item) return false;
   const status = String(item.booking_status || 'planned').trim().toLowerCase();
-  if (status === 'booked' || status === 'confirmed' || status === 'cancelled') {
+  if (status === 'cancelled') return false;
+  if (Boolean(item.is_locked)) return false;
+  if (status === 'booked' || status === 'confirmed') {
     return false;
   }
   const linkedDocs = getAllLinkedDocsForItem(item, tripDocuments);
   return linkedDocs.length === 0;
+}
+
+// Stufe 8.1j: Zahlungsstatus (Bezahlt / Offen) aus Excel-Sync (details_json.payment_status) oder Notizen ermitteln
+function resolvePaymentStatus(item) {
+  if (!item) return null;
+  const bookingStatus = String(item.booking_status || 'planned').trim().toLowerCase();
+  if (bookingStatus === 'cancelled') return null;
+
+  const rawStatus = String(
+    item?.details_json?.payment_status ?? item?.payment_status ?? ''
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    rawStatus === 'paid' ||
+    rawStatus === 'bezahlt' ||
+    rawStatus === 'ja' ||
+    item?.details_json?.is_paid === true
+  ) {
+    return 'paid';
+  }
+  if (
+    rawStatus === 'open' ||
+    rawStatus === 'offen' ||
+    rawStatus === 'unpaid' ||
+    rawStatus === 'nein' ||
+    item?.details_json?.is_paid === false
+  ) {
+    return 'open';
+  }
+
+  const notesLower = String(item.notes || '').toLowerCase();
+  if (/zahlungsstatus:\s*bezahlt|\[bezahlt\]/i.test(notesLower)) return 'paid';
+  if (/zahlungsstatus:\s*offen|\[offen\]/i.test(notesLower)) return 'open';
+
+  const amount = Number(item.cost_amount);
+  if (Number.isFinite(amount) && amount > 0) {
+    return 'open';
+  }
+  return null;
 }
 
 // =============================================================================
@@ -722,6 +765,10 @@ export default function TravelMapDashboard({
     () => (selectedItem ? isUnbookedWithoutDoc(selectedItem, allDocuments) : false),
     [selectedItem, allDocuments]
   );
+  const selectedPaymentStatus = useMemo(
+    () => (selectedItem ? resolvePaymentStatus(selectedItem) : null),
+    [selectedItem]
+  );
 
   // ===========================================================================
   // ANSICHT B: TAB „TICKETS“ – AUSSCHLIESSLICH DOKUMENTE, TICKETS & AUSWEISE
@@ -947,9 +994,28 @@ export default function TravelMapDashboard({
                       ) || { label: selectedItem.booking_status }
                     ).label}
                   </span>
+                  {selectedPaymentStatus && (
+                    <span
+                      title={
+                        selectedPaymentStatus === 'paid'
+                          ? 'Zahlungsstatus laut Excel/Beleg: Bezahlt'
+                          : 'Zahlungsstatus laut Excel/Beleg: Offen'
+                      }
+                      className={`rp-badge ${
+                        selectedPaymentStatus === 'paid'
+                          ? 'rp-badge-brand'
+                          : 'rp-badge-highlight'
+                      }`}
+                    >
+                      {selectedPaymentStatus === 'paid' && (
+                        <TravelIcon name="check" className="w-3 h-3" strokeWidth={2.4} />
+                      )}
+                      <span>{selectedPaymentStatus === 'paid' ? 'Bezahlt' : 'Offen'}</span>
+                    </span>
+                  )}
                   {selectedIsUnbookedWarn && (
                     <span
-                      title="Kein Buchungsdokument hinterlegt und noch nicht auf „Gebucht“ gesetzt – wird nicht in die Gesamtsumme eingerechnet."
+                      title="Kein Buchungsdokument hinterlegt und weder gesichert noch auf „Gebucht“ gesetzt – wird nicht in die Gesamtsumme eingerechnet."
                       className="rp-badge rp-badge-danger"
                     >
                       <TravelIcon name="alert" className="w-3 h-3" strokeWidth={2.2} />
@@ -1041,7 +1107,7 @@ export default function TravelMapDashboard({
                   </p>
                   {selectedIsUnbookedWarn && (
                     <p className="text-[10px] rp-text-danger mt-0.5">
-                      Nicht in Gesamtsumme (ohne Beleg &amp; nicht auf „Gebucht“)
+                      Nicht in Gesamtsumme (ohne Beleg &amp; weder gesichert noch auf „Gebucht“)
                     </p>
                   )}
                 </div>
@@ -1524,6 +1590,7 @@ export default function TravelMapDashboard({
                 getAllLinkedDocsForItem(item, allDocuments)
               ).length;
               const isUnbookedWarn = isUnbookedWithoutDoc(item, allDocuments);
+              const paymentStatus = resolvePaymentStatus(item);
 
               return (
                 <button
@@ -1577,6 +1644,25 @@ export default function TravelMapDashboard({
                         {item.booking_ref && (
                           <span className="rp-badge rp-badge-marker font-mono truncate max-w-[92px] sm:max-w-[116px]">
                             {item.booking_ref}
+                          </span>
+                        )}
+                        {paymentStatus && (
+                          <span
+                            title={
+                              paymentStatus === 'paid'
+                                ? 'Zahlungsstatus: Bezahlt'
+                                : 'Zahlungsstatus: Offen'
+                            }
+                            className={`rp-badge ${
+                              paymentStatus === 'paid'
+                                ? 'rp-badge-brand'
+                                : 'rp-badge-highlight'
+                            }`}
+                          >
+                            {paymentStatus === 'paid' && (
+                              <TravelIcon name="check" className="w-2.5 h-2.5" strokeWidth={2.5} />
+                            )}
+                            <span>{paymentStatus === 'paid' ? 'Bezahlt' : 'Offen'}</span>
                           </span>
                         )}
                         {frontDocsCount > 0 && (
