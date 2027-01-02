@@ -1,5 +1,5 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1i: Modulares Reiseplaner-Tool
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1b–8.1j: Modulares Reiseplaner-Tool
 // Datei: src/travel/TravelPlannerApp.jsx
 // Zweck: Mobile-First-Startseite ohne Karten-Ballast mit Schnellfilter-Pills,
 //        Stressfrei-Fokus-Ansicht (Buchungsnummern, klickbare Belege vorne,
@@ -137,6 +137,61 @@ function suggestTitleFromDriveFolder(folderName) {
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// Stufe 8.1j (Variante B): Extrahiert eine Google-Drive-Ordner-ID aus URL oder Direkt-Eingabe
+function extractDriveFolderIdFromInput(rawInput) {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) return '';
+  const folderPathMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]{10,120})/i);
+  if (folderPathMatch?.[1]) return folderPathMatch[1];
+  const queryIdMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/i);
+  if (queryIdMatch?.[1]) return queryIdMatch[1];
+  if (/^[a-zA-Z0-9_-]{10,120}$/.test(trimmed)) return trimmed;
+  return '';
+}
+
+const LOCAL_TRAVEL_MAX_FILE_BYTES = 8 * 1024 * 1024;
+const LOCAL_TRAVEL_ALLOWED_EXT = /\.(pdf|png|jpe?g|webp|heic|csv|txt|md|json)$/i;
+
+function isSupportedLocalTravelFile(file) {
+  if (!file || !file.name) return false;
+  const name = String(file.name).trim();
+  if (!name || name.startsWith('.') || /^thumbs\.db$/i.test(name)) return false;
+  if (LOCAL_TRAVEL_ALLOWED_EXT.test(name)) return true;
+  const mime = String(file.type || '').toLowerCase();
+  return (
+    mime === 'application/pdf' ||
+    mime.startsWith('image/') ||
+    mime.startsWith('text/') ||
+    mime === 'application/json'
+  );
+}
+
+function guessMimeTypeFromFile(file) {
+  if (file?.type) return file.type;
+  const n = String(file?.name || '').toLowerCase();
+  if (n.endsWith('.pdf')) return 'application/pdf';
+  if (n.endsWith('.png')) return 'image/png';
+  if (n.endsWith('.jpg') || n.endsWith('.jpeg')) return 'image/jpeg';
+  if (n.endsWith('.webp')) return 'image/webp';
+  if (n.endsWith('.heic')) return 'image/heic';
+  if (n.endsWith('.csv')) return 'text/csv';
+  if (n.endsWith('.json')) return 'application/json';
+  return 'text/plain';
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const commaIdx = res.indexOf(',');
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error(`Datei „${file?.name || ''}“ konnte nicht gelesen werden.`));
+    reader.readAsDataURL(file);
+  });
 }
 
 function getRoleBadgeTone(role) {
@@ -294,7 +349,9 @@ function TravelWorkspace({
   const [tripForm, setTripForm] = useState(EMPTY_TRIP_FORM);
   const [tripSaving, setTripSaving] = useState(false);
   const [newTripDriveFolderId, setNewTripDriveFolderId] = useState('');
+  const [newTripManualDriveInput, setNewTripManualDriveInput] = useState('');
   const [newTripAutoSync, setNewTripAutoSync] = useState(true);
+  const [newTripLocalFiles, setNewTripLocalFiles] = useState([]);
   const [autoSuggestedTitle, setAutoSuggestedTitle] = useState('');
 
   const [itemModalOpen, setItemModalOpen] = useState(false);
@@ -320,14 +377,16 @@ function TravelWorkspace({
   const [roleForm, setRoleForm] = useState(EMPTY_ROLE_FORM);
   const [roleSaving, setRoleSaving] = useState(false);
 
-  // --- STUFE 8.1c: GOOGLE-DRIVE-ORDNER & AUTO-CRON (EXKLUSIV OWNER) ---
+  // --- STUFE 8.1c & 8.1j: GOOGLE-DRIVE-ORDNER, MANUELLER LINK & LOKALER ORDNER-UPLOAD ---
   const [driveFolders, setDriveFolders] = useState([]);
   const [driveFolderMode, setDriveFolderMode] = useState('travel');
   const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
   const [selectedDriveFolderId, setSelectedDriveFolderId] = useState('');
+  const [manualDriveFolderInput, setManualDriveFolderInput] = useState('');
   const [driveAutoSyncEnabled, setDriveAutoSyncEnabled] = useState(true);
   const [driveSource, setDriveSource] = useState(null);
   const [driveSyncing, setDriveSyncing] = useState(false);
+  const [localUploading, setLocalUploading] = useState(false);
   const [quickRefreshing, setQuickRefreshing] = useState(false);
   const [syncProgressLabel, setSyncProgressLabel] = useState('');
   const [lockingItemId, setLockingItemId] = useState(null);
@@ -437,33 +496,34 @@ function TravelWorkspace({
     loadTripDetails(selectedTripId);
   }, [selectedTripId, loadTripDetails]);
 
-  // --- DRIVE-QUELLE & ORDNERLISTE (EXKLUSIV OWNER) ---
-  const loadDriveSourceForTrip = useCallback(
-    async (tripId) => {
-      if (!isOwnerRole || !tripId) {
-        setDriveSource(null);
-        return;
+  // --- DRIVE-QUELLE (ALLE NUTZER FÜR EIGENE REISEN) & ORDNERLISTE (EXKLUSIV OWNER) ---
+  const loadDriveSourceForTrip = useCallback(async (tripId) => {
+    if (!tripId) {
+      setDriveSource(null);
+      setManualDriveFolderInput('');
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('travel_drive_sources')
+        .select('*')
+        .eq('trip_id', tripId)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      setDriveSource(data || null);
+      if (data?.drive_folder_id) {
+        setSelectedDriveFolderId(data.drive_folder_id);
+        setManualDriveFolderInput(data.drive_folder_id);
+        setDriveAutoSyncEnabled(Boolean(data.auto_sync_enabled));
+      } else {
+        setManualDriveFolderInput('');
       }
-      try {
-        const { data, error } = await supabase
-          .from('travel_drive_sources')
-          .select('*')
-          .eq('trip_id', tripId)
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (error) throw error;
-        setDriveSource(data || null);
-        if (data?.drive_folder_id) {
-          setSelectedDriveFolderId(data.drive_folder_id);
-          setDriveAutoSyncEnabled(Boolean(data.auto_sync_enabled));
-        }
-      } catch {
-        setDriveSource(null);
-      }
-    },
-    [isOwnerRole]
-  );
+    } catch {
+      setDriveSource(null);
+    }
+  }, []);
 
   const loadDriveFolders = useCallback(
     async (mode = 'travel') => {
@@ -496,9 +556,8 @@ function TravelWorkspace({
   );
 
   useEffect(() => {
-    if (!isOwnerRole) return;
     loadDriveSourceForTrip(selectedTripId);
-  }, [isOwnerRole, selectedTripId, loadDriveSourceForTrip]);
+  }, [selectedTripId, loadDriveSourceForTrip]);
 
   useEffect(() => {
     if (!isOwnerRole) return;
@@ -737,9 +796,150 @@ function TravelWorkspace({
     }
   };
 
+  // --- STUFE 8.1j (VARIANTE B): MANUELLER GOOGLE-DRIVE-ORDNER-LINK FÜR ALLE NUTZER ---
+  const handleSyncManualDriveLink = async (rawInputOverride = null) => {
+    if (!selectedTrip || !canEditSelectedTrip) return;
+    const rawVal =
+      rawInputOverride !== null ? rawInputOverride : manualDriveFolderInput;
+    const folderId = extractDriveFolderIdFromInput(rawVal);
+    if (!folderId) {
+      showError(
+        'Bitte einen gültigen Google-Drive-Ordner-Link (z. B. https://drive.google.com/drive/folders/...) oder eine Ordner-ID eingeben.'
+      );
+      return;
+    }
+    setDriveSyncing(true);
+    setSyncProgressLabel('');
+    try {
+      const stats = await runDriveSyncWithAutoFollowUp({
+        tripId: selectedTrip.id,
+        folderId,
+        folderName: driveSource?.drive_folder_name || `Drive-Ordner (${folderId.slice(0, 8)}…)`,
+        autoSyncEnabled: driveAutoSyncEnabled,
+      });
+      await Promise.all([
+        loadTrips(),
+        loadDriveSourceForTrip(selectedTrip.id),
+        loadTripDetails(selectedTrip.id),
+      ]);
+      showSuccess(formatSyncSuccessMessage('Drive-Ordner übernommen', stats));
+    } catch (err) {
+      showError(err?.message || 'Google-Drive-Ordner konnte nicht synchronisiert werden.');
+      await loadDriveSourceForTrip(selectedTrip.id);
+    } finally {
+      setSyncProgressLabel('');
+      setDriveSyncing(false);
+    }
+  };
+
+  // --- STUFE 8.1j (VARIANTE A): LOKALER ORDNER- / DATEI-UPLOAD FÜR ALLE NUTZER ---
+  const handleUploadLocalTravelFiles = async (fileList, overrideTripId = null) => {
+    const targetTripId = overrideTripId || selectedTrip?.id;
+    if (!targetTripId) {
+      showError('Bitte zuerst eine Reise auswählen oder anlegen.');
+      return null;
+    }
+    if (!overrideTripId && !canEditSelectedTrip) {
+      showError('Keine Bearbeitungsberechtigung für diese Reise.');
+      return null;
+    }
+    if (isOffline) {
+      showError('Offline-Modus aktiv – Dateien können erst mit Internetverbindung hochgeladen werden.');
+      return null;
+    }
+
+    const rawFiles = Array.from(fileList || []);
+    const supported = rawFiles.filter(isSupportedLocalTravelFile);
+    if (supported.length === 0) {
+      showError(
+        'Keine unterstützten Reise-Dateien gefunden (PDF, Bild, CSV, TXT, MD oder JSON).'
+      );
+      return null;
+    }
+
+    const oversized = supported.filter((f) => f.size > LOCAL_TRAVEL_MAX_FILE_BYTES);
+    const validFiles = supported.filter((f) => f.size <= LOCAL_TRAVEL_MAX_FILE_BYTES);
+    if (validFiles.length === 0) {
+      showError('Alle ausgewählten Dateien sind größer als 8 MB.');
+      return null;
+    }
+
+    // Masterplan-CSVs/TXT zuerst verarbeiten, danach Buchungs-PDFs (damit PDF-Preise am Ende Vorrang haben)
+    validFiles.sort((a, b) => {
+      const aIsSheet = /\.(csv|txt|md)$/i.test(a.name) ? 0 : 1;
+      const bIsSheet = /\.(csv|txt|md)$/i.test(b.name) ? 0 : 1;
+      if (aIsSheet !== bIsSheet) return aIsSheet - bIsSheet;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+    setLocalUploading(true);
+    setSyncProgressLabel(`Lade 1/${validFiles.length}...`);
+
+    let totalFiles = 0;
+    let totalUpserted = 0;
+    let totalEnriched = 0;
+    let totalMirrored = 0;
+    let metaUpdated = false;
+    const BATCH_SIZE = 2;
+
+    try {
+      for (let i = 0; i < validFiles.length; i += BATCH_SIZE) {
+        const chunk = validFiles.slice(i, i + BATCH_SIZE);
+        setSyncProgressLabel(
+          `Verarbeite ${Math.min(i + chunk.length, validFiles.length)}/${validFiles.length}...`
+        );
+
+        const payloadFiles = await Promise.all(
+          chunk.map(async (file) => ({
+            file_name: file.name,
+            relative_path: file.webkitRelativePath || file.name,
+            mime_type: guessMimeTypeFromFile(file),
+            size_bytes: file.size,
+            base64_data: await readFileAsBase64(file),
+          }))
+        );
+
+        const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
+          body: {
+            action: 'import_local_files',
+            trip_id: targetTripId,
+            files: payloadFiles,
+          },
+        });
+        if (error) throw error;
+        if (data?.error) throw new Error(data.error);
+
+        const res = data?.result || {};
+        totalFiles += Number(res.synced_files || chunk.length);
+        totalUpserted += Number(res.upserted_items || 0);
+        totalEnriched += Number(res.enriched_items || 0);
+        totalMirrored += Number(res.mirrored_documents || 0);
+        if (res.trip_meta_update?.updated) metaUpdated = true;
+      }
+
+      await Promise.all([loadTrips(), loadTripDetails(targetTripId)]);
+
+      const parts = [`${totalFiles} Datei(en) eingelesen`];
+      if (totalUpserted > 0) parts.push(`${totalUpserted} Station(en) angelegt`);
+      if (totalEnriched > 0) parts.push(`${totalEnriched} mit Beleg/Preis aktualisiert`);
+      if (totalMirrored > 0) parts.push(`${totalMirrored} Beleg(e) sicher abgelegt`);
+      if (metaUpdated) parts.push('Kopfdaten aktualisiert');
+      if (oversized.length > 0) parts.push(`${oversized.length} Datei(en) > 8 MB übersprungen`);
+
+      showSuccess(`Lokaler Import erfolgreich: ${parts.join(' • ')}.`);
+      return { totalFiles, totalUpserted, totalEnriched, totalMirrored, metaUpdated };
+    } catch (err) {
+      showError(err?.message || 'Lokaler Ordner-/Datei-Import fehlgeschlagen.');
+      return null;
+    } finally {
+      setSyncProgressLabel('');
+      setLocalUploading(false);
+    }
+  };
+
   // --- 1-KLICK-SOFORT-AKTUALISIERUNG IM HEADER (DRIVE-SYNC + DB-REFRESH) ---
   const handleQuickRefreshTrip = async () => {
-    if (!selectedTrip || quickRefreshing || driveSyncing) return;
+    if (!selectedTrip || quickRefreshing || driveSyncing || localUploading) return;
     if (isOffline) {
       showError('Offline-Modus aktiv – sobald wieder Netz da ist, kannst du neu synchronisieren.');
       return;
@@ -748,7 +948,7 @@ function TravelWorkspace({
     setQuickRefreshing(true);
     setSyncProgressLabel('');
     try {
-      if (isOwnerRole && driveSource?.drive_folder_id) {
+      if (canEditSelectedTrip && driveSource?.drive_folder_id) {
         const stats = await runDriveSyncWithAutoFollowUp({
           tripId: selectedTrip.id,
           folderId: driveSource.drive_folder_id,
@@ -768,7 +968,7 @@ function TravelWorkspace({
       }
     } catch (err) {
       showError(err?.message || 'Reisedaten konnten nicht aktualisiert werden.');
-      if (isOwnerRole && selectedTrip?.id) {
+      if (selectedTrip?.id) {
         await loadDriveSourceForTrip(selectedTrip.id);
       }
     } finally {
@@ -795,6 +995,8 @@ function TravelWorkspace({
     setEditingTripId(null);
     setTripForm(EMPTY_TRIP_FORM);
     setNewTripDriveFolderId('');
+    setNewTripManualDriveInput('');
+    setNewTripLocalFiles([]);
     setNewTripAutoSync(true);
     setAutoSuggestedTitle('');
     setTripModalOpen(true);
@@ -803,6 +1005,8 @@ function TravelWorkspace({
   const openEditTripModal = (trip) => {
     setEditingTripId(trip.id);
     setNewTripDriveFolderId('');
+    setNewTripManualDriveInput('');
+    setNewTripLocalFiles([]);
     setAutoSuggestedTitle('');
     setTripForm({
       title: trip.title || '',
@@ -813,6 +1017,27 @@ function TravelWorkspace({
       status: trip.status || 'planning',
     });
     setTripModalOpen(true);
+  };
+
+  const handleSelectNewTripLocalFiles = (fileList) => {
+    const picked = Array.from(fileList || []).filter(isSupportedLocalTravelFile);
+    setNewTripLocalFiles(picked);
+    if (picked.length === 0) return;
+
+    // Ordnername (falls via webkitdirectory gewählt) als Reisetitel vorschlagen
+    const rel = String(picked[0]?.webkitRelativePath || '');
+    const folderFromPath = rel.includes('/') ? rel.split('/')[0] : '';
+    if (folderFromPath) {
+      const suggested = suggestTitleFromDriveFolder(folderFromPath);
+      setTripForm((prev) => {
+        const currentTitle = String(prev.title || '').trim();
+        if (!currentTitle || currentTitle === autoSuggestedTitle) {
+          setAutoSuggestedTitle(suggested);
+          return { ...prev, title: suggested };
+        }
+        return prev;
+      });
+    }
   };
 
   const handleSelectNewTripDriveFolder = (folderId) => {
@@ -848,33 +1073,37 @@ function TravelWorkspace({
         const created = await createTrip(tripForm);
         setSelectedTripId(created.id);
 
-        if (isOwnerRole && newTripDriveFolderId) {
-          const folderObj = driveFolders.find((f) => f.id === newTripDriveFolderId);
+        const resolvedDriveFolderId = isOwnerRole
+          ? newTripDriveFolderId
+          : extractDriveFolderIdFromInput(newTripManualDriveInput);
+        const hasLocalFiles = Array.isArray(newTripLocalFiles) && newTripLocalFiles.length > 0;
+
+        if (resolvedDriveFolderId) {
+          const folderObj = isOwnerRole
+            ? driveFolders.find((f) => f.id === resolvedDriveFolderId)
+            : null;
           try {
-            const { data, error } = await supabase.functions.invoke('travel-drive-sync', {
-              body: {
-                action: 'sync_trip',
-                trip_id: created.id,
-                drive_folder_id: newTripDriveFolderId,
-                drive_folder_name: folderObj?.name || newTripDriveFolderId,
-                auto_sync_enabled: newTripAutoSync,
-              },
+            const stats = await runDriveSyncWithAutoFollowUp({
+              tripId: created.id,
+              folderId: resolvedDriveFolderId,
+              folderName:
+                folderObj?.name || `Drive-Ordner (${resolvedDriveFolderId.slice(0, 8)}…)`,
+              autoSyncEnabled: newTripAutoSync,
             });
-            if (error) throw error;
-            if (data?.error) throw new Error(data.error);
+
+            if (hasLocalFiles) {
+              await handleUploadLocalTravelFiles(newTripLocalFiles, created.id);
+            }
 
             setTripModalOpen(false);
+            setNewTripLocalFiles([]);
+            setNewTripManualDriveInput('');
             await Promise.all([
               loadTrips(),
               loadDriveSourceForTrip(created.id),
               loadTripDetails(created.id),
             ]);
-            const res = data?.result || {};
-            showSuccess(
-              `Reise angelegt & Drive-Sync abgeschlossen: ${res.synced_files ?? 0} Dateien geprüft, ${
-                res.upserted_items ?? 0
-              } Stationen übernommen.`
-            );
+            showSuccess(formatSyncSuccessMessage('Reise angelegt & Drive-Sync abgeschlossen', stats));
           } catch (syncErr) {
             setTripModalOpen(false);
             await loadTrips();
@@ -884,6 +1113,12 @@ function TravelWorkspace({
               }`
             );
           }
+        } else if (hasLocalFiles) {
+          setTripModalOpen(false);
+          const filesToUpload = [...newTripLocalFiles];
+          setNewTripLocalFiles([]);
+          await loadTrips();
+          await handleUploadLocalTravelFiles(filesToUpload, created.id);
         } else {
           setTripModalOpen(false);
           await loadTrips();
@@ -1402,9 +1637,9 @@ function TravelWorkspace({
               <button
                 type="button"
                 onClick={handleQuickRefreshTrip}
-                disabled={quickRefreshing || driveSyncing}
+                disabled={quickRefreshing || driveSyncing || localUploading}
                 title={
-                  isOwnerRole && driveSource?.drive_folder_id
+                  canEditSelectedTrip && driveSource?.drive_folder_id
                     ? `Jetzt aus Google Drive (${driveSource.drive_folder_name}) & Datenbank aktualisieren`
                     : 'Reisedaten jetzt aktualisieren'
                 }
@@ -1412,15 +1647,15 @@ function TravelWorkspace({
                 className="rp-btn rp-btn-secondary rp-btn-icon sm:w-auto sm:px-3"
               >
                 <span
-                  key={quickRefreshing || driveSyncing ? 'syncing' : 'idle'}
+                  key={quickRefreshing || driveSyncing || localUploading ? 'syncing' : 'idle'}
                   className={`rp-icon-swap ${
-                    quickRefreshing || driveSyncing ? 'animate-spin' : ''
+                    quickRefreshing || driveSyncing || localUploading ? 'animate-spin' : ''
                   }`}
                 >
                   <TravelIcon name="refresh" className="w-3.5 h-3.5" strokeWidth={2.2} />
                 </span>
                 <span className="hidden sm:inline">
-                  {quickRefreshing || driveSyncing
+                  {quickRefreshing || driveSyncing || localUploading
                     ? syncProgressLabel || 'Lädt...'
                     : 'Aktualisieren'}
                 </span>
@@ -1657,6 +1892,12 @@ function TravelWorkspace({
         driveSyncing={driveSyncing}
         onLoadDriveFolders={loadDriveFolders}
         onSyncDriveNow={handleSyncDriveNow}
+        manualDriveFolderInput={manualDriveFolderInput}
+        onChangeManualDriveFolderInput={setManualDriveFolderInput}
+        onSyncManualDriveLink={handleSyncManualDriveLink}
+        localUploading={localUploading}
+        localUploadProgress={syncProgressLabel}
+        onUploadLocalFiles={handleUploadLocalTravelFiles}
         guestLink={guestLink}
         guestLinkLabel={guestLinkLabel}
         onChangeGuestLinkLabel={setGuestLinkLabel}
@@ -1715,67 +1956,148 @@ function TravelWorkspace({
             </div>
 
             <form onSubmit={handleSaveTrip} className="space-y-4">
-              {!editingTripId && isOwnerRole && (
-                <div className="p-3 rounded-[14px] rp-card-inset rp-border-brand space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
+              {!editingTripId && (
+                <div className="space-y-3">
+                  {/* VARIANTE A: LOKALER ORDNER / DATEIEN VOM EIGENEN GERÄT (ALLE NUTZER) */}
+                  <div className="p-3 rounded-[14px] rp-card-inset rp-border-brand space-y-2">
                     <label className="block text-xs font-bold rp-text-brand">
-                      Optional: Google-Drive-Ordner direkt verknüpfen
+                      Optional: Lokalen Reise-Ordner oder Buchungs-PDFs laden
                     </label>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => loadDriveFolders('travel')}
-                        disabled={driveFoldersLoading}
-                        className={`rp-btn h-7 px-2.5 text-[11px] ${
-                          driveFolderMode === 'travel'
-                            ? 'rp-btn-primary'
-                            : 'rp-btn-secondary'
-                        }`}
-                      >
-                        Reise-Ordner
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => loadDriveFolders('all')}
-                        disabled={driveFoldersLoading}
-                        className={`rp-btn h-7 px-2.5 text-[11px] ${
-                          driveFolderMode === 'all'
-                            ? 'rp-btn-marker'
-                            : 'rp-btn-secondary'
-                        }`}
-                      >
-                        Alle Ordner
-                      </button>
+                    <p className="text-[11px] rp-text-3 leading-snug">
+                      Wähle einen Ordner vom Computer oder einzelne Tickets/PDFs/Tabellen vom Smartphone – Stationen, Preise und Belege werden automatisch ausgelesen.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="rp-btn rp-btn-secondary rp-btn-sm cursor-pointer">
+                        <TravelIcon name="folder" className="w-3.5 h-3.5" strokeWidth={2.1} />
+                        <span>Ordner wählen</span>
+                        <input
+                          type="file"
+                          multiple
+                          webkitdirectory=""
+                          directory=""
+                          onChange={(e) => handleSelectNewTripLocalFiles(e.target.files)}
+                          className="hidden"
+                        />
+                      </label>
+                      <label className="rp-btn rp-btn-secondary rp-btn-sm cursor-pointer">
+                        <TravelIcon name="upload" className="w-3.5 h-3.5" strokeWidth={2.1} />
+                        <span>Dateien wählen</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.csv,.txt,.md,.json"
+                          onChange={(e) => handleSelectNewTripLocalFiles(e.target.files)}
+                          className="hidden"
+                        />
+                      </label>
+                      {newTripLocalFiles.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setNewTripLocalFiles([])}
+                          className="rp-btn rp-btn-ghost h-8 px-2 text-[11px]"
+                        >
+                          Auswahl leeren
+                        </button>
+                      )}
                     </div>
+                    {newTripLocalFiles.length > 0 && (
+                      <p className="text-[11px] font-semibold rp-text-brand">
+                        {newTripLocalFiles.length} Datei(en) zum automatischen Einlesen vorgemerkt.
+                      </p>
+                    )}
                   </div>
 
-                  <select
-                    value={newTripDriveFolderId}
-                    onChange={(e) => handleSelectNewTripDriveFolder(e.target.value)}
-                    className="rp-input rp-input-sm"
-                  >
-                    <option value="">Ohne Drive-Ordner anlegen...</option>
-                    {driveFolders.map((folder) => (
-                      <option key={folder.id} value={folder.id}>
-                        {folder.name}
-                      </option>
-                    ))}
-                  </select>
+                  {/* VARIANTE B: GOOGLE-DRIVE-ORDNER (OWNER-DROPDOWN ODER MANUELLER LINK FÜR ANDERE NUTZER) */}
+                  {isOwnerRole ? (
+                    <div className="p-3 rounded-[14px] rp-card-inset space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <label className="block text-xs font-bold rp-text-1">
+                          Optional: Google-Drive-Ordner direkt verknüpfen
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => loadDriveFolders('travel')}
+                            disabled={driveFoldersLoading}
+                            className={`rp-btn h-7 px-2.5 text-[11px] ${
+                              driveFolderMode === 'travel'
+                                ? 'rp-btn-primary'
+                                : 'rp-btn-secondary'
+                            }`}
+                          >
+                            Reise-Ordner
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => loadDriveFolders('all')}
+                            disabled={driveFoldersLoading}
+                            className={`rp-btn h-7 px-2.5 text-[11px] ${
+                              driveFolderMode === 'all'
+                                ? 'rp-btn-marker'
+                                : 'rp-btn-secondary'
+                            }`}
+                          >
+                            Alle Ordner
+                          </button>
+                        </div>
+                      </div>
 
-                  {newTripDriveFolderId && (
-                    <div className="space-y-1.5">
-                      <label className="flex items-center gap-2 text-[11px] rp-text-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={newTripAutoSync}
-                          onChange={(e) => setNewTripAutoSync(e.target.checked)}
-                          className="rounded"
-                        />
-                        <span>Automatischen Cron-Sync direkt aktivieren</span>
+                      <select
+                        value={newTripDriveFolderId}
+                        onChange={(e) => handleSelectNewTripDriveFolder(e.target.value)}
+                        className="rp-input rp-input-sm"
+                      >
+                        <option value="">Ohne Drive-Ordner anlegen...</option>
+                        {driveFolders.map((folder) => (
+                          <option key={folder.id} value={folder.id}>
+                            {folder.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      {newTripDriveFolderId && (
+                        <div className="space-y-1.5">
+                          <label className="flex items-center gap-2 text-[11px] rp-text-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={newTripAutoSync}
+                              onChange={(e) => setNewTripAutoSync(e.target.checked)}
+                              className="rounded"
+                            />
+                            <span>Automatischen Cron-Sync direkt aktivieren</span>
+                          </label>
+                          <p className="text-[11px] rp-text-3">
+                            Start-/Enddatum, Ziel und Stationen werden beim Speichern automatisch aus den Dokumenten im Ordner gezogen.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-[14px] rp-card-inset space-y-2">
+                      <label className="block text-xs font-bold rp-text-1">
+                        Optional: Eigenen Google-Drive-Ordner-Link einfügen
                       </label>
-                      <p className="text-[11px] rp-text-3">
-                        Start-/Enddatum, Ziel und Stationen werden beim Speichern automatisch aus den Dokumenten im Ordner gezogen.
+                      <input
+                        type="text"
+                        value={newTripManualDriveInput}
+                        onChange={(e) => setNewTripManualDriveInput(e.target.value)}
+                        placeholder="https://drive.google.com/drive/folders/... oder Ordner-ID"
+                        className="rp-input rp-input-sm font-mono"
+                      />
+                      <p className="text-[11px] rp-text-3 leading-snug">
+                        Der Ordner muss per Link (Leserechte) oder für den Sync-Dienst freigegeben sein.
                       </p>
+                      {extractDriveFolderIdFromInput(newTripManualDriveInput) && (
+                        <label className="flex items-center gap-2 text-[11px] rp-text-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={newTripAutoSync}
+                            onChange={(e) => setNewTripAutoSync(e.target.checked)}
+                            className="rounded"
+                          />
+                          <span>Automatischen Sync für diesen Ordner aktivieren</span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1866,11 +2188,17 @@ function TravelWorkspace({
                   className="rp-btn rp-btn-primary rp-btn-sm"
                 >
                   {tripSaving
-                    ? !editingTripId && newTripDriveFolderId
-                      ? 'Legt an & synchronisiert...'
+                    ? !editingTripId &&
+                      (newTripDriveFolderId ||
+                        extractDriveFolderIdFromInput(newTripManualDriveInput) ||
+                        newTripLocalFiles.length > 0)
+                      ? 'Legt an & liest Daten ein...'
                       : 'Speichert...'
-                    : !editingTripId && newTripDriveFolderId
-                    ? 'Anlegen & synchronisieren'
+                    : !editingTripId &&
+                      (newTripDriveFolderId ||
+                        extractDriveFolderIdFromInput(newTripManualDriveInput) ||
+                        newTripLocalFiles.length > 0)
+                    ? 'Anlegen & Daten übernehmen'
                     : 'Speichern'}
                 </button>
               </div>
