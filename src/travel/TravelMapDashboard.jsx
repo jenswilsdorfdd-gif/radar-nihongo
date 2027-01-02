@@ -1,5 +1,5 @@
 // =============================================================================
-// SONAR_RADAR (radar-nihongo) – Stufe 8.1g–8.1i: Mobile-First Reise-Dashboard
+// SONAR_RADAR (radar-nihongo) – Stufe 8.1j: Mobile-First Reise-Dashboard
 // Datei: src/travel/TravelMapDashboard.jsx
 // Zweck: Kartenfreies, stressfreies Mobile-Dashboard (optimiert ab 320–360 px
 //        Viewport-Breite, z. B. Samsung Galaxy S22) mit:
@@ -550,11 +550,6 @@ export default function TravelMapDashboard({
     return counts;
   }, [items]);
 
-  const lockedCount = useMemo(
-    () => (items || []).filter((it) => Boolean(it.is_locked)).length,
-    [items]
-  );
-
   const handleCopyBookingRef = async (item) => {
     if (!item?.booking_ref) return;
     try {
@@ -667,29 +662,18 @@ export default function TravelMapDashboard({
   if (mode === 'tickets') {
     return (
       <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-3 sm:space-y-4">
-        {(isOffline || offlineCachedAt) && (
-          <div
-            className={`w-full max-w-full min-w-0 px-2.5 sm:px-3.5 py-2 rounded-[14px] border text-[10px] sm:text-[11px] flex items-center justify-between gap-2 ${
-              isOffline ? 'rp-badge-highlight' : 'rp-card rp-text-3'
-            }`}
-          >
+        {isOffline && (
+          <div className="w-full max-w-full min-w-0 px-2.5 sm:px-3.5 py-2 rounded-[14px] border text-[10px] sm:text-[11px] flex items-center justify-between gap-2 rp-badge-highlight">
             <span className="flex items-center gap-1.5 min-w-0 truncate">
               <TravelIcon
-                name={isOffline ? 'wifiOff' : 'save'}
+                name="wifiOff"
                 className="w-3.5 h-3.5 shrink-0"
                 strokeWidth={2.1}
               />
               <span className="truncate">
-                {isOffline
-                  ? 'Offline-Modus: PDF-Abruf braucht kurz Internet'
-                  : 'Offline-Sicherung aktiv'}
+                Offline-Modus: PDF-Abruf braucht kurz Internet
               </span>
             </span>
-            {offlineCachedAt && (
-              <span className="shrink-0 text-[9px] sm:text-[10px] rp-text-3 whitespace-nowrap">
-                {formatDateTime(offlineCachedAt)}
-              </span>
-            )}
           </div>
         )}
 
@@ -713,10 +697,10 @@ export default function TravelMapDashboard({
             )}
           </div>
 
-          {/* KATEGORIE-PILLS MIT WEICHER SCROLL-KANTE (REGEL 6) */}
+          {/* KATEGORIE-PILLS MEHRZEILIG UMBRECHEND (KEIN HORIZONTALES SCROLLEN MOBIL) */}
           {allDocuments.length > 0 && (
-            <div className="w-full max-w-full min-w-0 overflow-x-auto sm:overflow-visible rp-no-scrollbar rp-scroll-fade-x">
-              <div className="inline-flex sm:flex sm:flex-wrap items-center gap-1.5 px-1.5 sm:px-0 py-0.5">
+            <div className="w-full max-w-full min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 py-0.5">
                 {DOC_FILTER_OPTIONS.map((df) => {
                   const cnt = docFilterCounts[df.value] || 0;
                   if (df.value !== 'all' && df.value !== 'airport_id' && cnt === 0) {
@@ -755,7 +739,7 @@ export default function TravelMapDashboard({
                 Noch keine Belege oder Tickets hinterlegt
               </p>
               <p className="text-[11px] sm:text-xs rp-text-3 max-w-md mx-auto">
-                {isOwnerRole
+                {canEdit && !isReadOnlyGuest
                   ? 'Tippe oben auf „Aktualisieren“, um Tickets, Hotelbelege und Ausweise aus deinem verknüpften Reiseordner bereitzustellen.'
                   : 'Verknüpfte Tickets, Belege und Ausweise zu dieser Reise erscheinen automatisch in dieser Übersicht.'}
               </p>
@@ -786,39 +770,26 @@ export default function TravelMapDashboard({
   // ===========================================================================
   return (
     <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-3 sm:space-y-4">
-      {/* OFFLINE- & SICHERUNGS-HINWEIS */}
-      {(isOffline || offlineCachedAt) && (
-        <div
-          className={`w-full max-w-full min-w-0 px-2.5 sm:px-3.5 py-2 rounded-[14px] border text-[10px] sm:text-[11px] flex items-center justify-between gap-2 ${
-            isOffline ? 'rp-badge-highlight' : 'rp-card rp-text-3'
-          }`}
-        >
+      {/* OFFLINE-HINWEIS NUR BEI ECHTEM NETZAUSFALL (KEINE VERWIRRENDE SICHERUNGS-ANZEIGE IM NORMALBETRIEB) */}
+      {isOffline && (
+        <div className="w-full max-w-full min-w-0 px-2.5 sm:px-3.5 py-2 rounded-[14px] border text-[10px] sm:text-[11px] flex items-center justify-between gap-2 rp-badge-highlight">
           <span className="flex items-center gap-1.5 min-w-0 truncate">
             <TravelIcon
-              name={isOffline ? 'wifiOff' : 'save'}
+              name="wifiOff"
               className="w-3.5 h-3.5 shrink-0"
               strokeWidth={2.1}
             />
             <span className="truncate">
-              {isOffline
-                ? 'Offline-Modus: Buchungsnummern lesbar'
-                : `Offline-Sicherung aktiv${
-                    lockedCount > 0 ? ` • ${lockedCount} gesichert` : ''
-                  }`}
+              Offline-Modus: Buchungsnummern lesbar
             </span>
           </span>
-          {offlineCachedAt && (
-            <span className="shrink-0 text-[9px] sm:text-[10px] rp-text-3 whitespace-nowrap">
-              {formatDateTime(offlineCachedAt)}
-            </span>
-          )}
         </div>
       )}
 
-      {/* SCHNELLFILTER-PILLS MIT WEICHEN SCROLL-KANTEN (REGEL 6) + KI-ZIEL-ENTDECKER */}
+      {/* SCHNELLFILTER-PILLS MEHRZEILIG UMBRECHEND (MOBIL UNTEREINANDER STATT SCROLLEN) + KI-ZIEL-ENTDECKER */}
       <div className="w-full max-w-full min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="w-full max-w-full min-w-0 overflow-x-auto sm:overflow-visible rp-no-scrollbar rp-scroll-fade-x">
-          <div className="inline-flex sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 px-1.5 sm:px-0 py-0.5">
+        <div className="w-full max-w-full min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 py-0.5">
             {QUICK_FILTERS.map((f) => {
               const count = categoryCounts[f.value] || 0;
               const isActive = activeCategory === f.value;
